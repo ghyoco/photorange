@@ -1,0 +1,543 @@
+import { expect, test, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import sharp from "sharp";
+
+const jpeg = (background: string, width = 560, height = 512) =>
+  sharp({ create: { width, height, channels: 3, background } })
+    .jpeg()
+    .toBuffer();
+
+async function addPhoto(page: Page, color: string) {
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "photo.jpg",
+    mimeType: "image/jpeg",
+    buffer: await jpeg(color),
+  });
+  await expect(page.getByLabel("Cropped photo preview")).toBeVisible();
+  await page.getByRole("button", { name: "Use photo" }).click();
+}
+
+async function downloaded(page: Page) {
+  const started = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download photo" }).click();
+  const file = await started;
+  return readFile(await file.path());
+}
+
+async function expectPrintBackground(
+  bytes: Buffer,
+  theme: string,
+  width: number,
+  height: number,
+  points = [{ left: 12, top: 12 }],
+) {
+  const wallpaper = await sharp(`public/booth-backgrounds/${theme}.webp`)
+    .resize(width, height, { fit: "cover" })
+    .toBuffer();
+  for (const point of points) {
+    const pixel = { ...point, width: 1, height: 1 };
+    const actual = await sharp(bytes).extract(pixel).raw().toBuffer();
+    const expected = await sharp(wallpaper).extract(pixel).raw().toBuffer();
+    for (const channel of [0, 1, 2])
+      expect(Math.abs(actual[channel] - expected[channel])).toBeLessThan(28);
+  }
+}
+
+function authorization(token: string) {
+  return { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg" };
+}
+
+test("expired rooms reject requests and cleanup removes their photos", async ({
+  request,
+}) => {
+  const directory = process.env.PLAYWRIGHT_DATA;
+  const secret = process.env.PLAYWRIGHT_CRON_SECRET;
+  test.skip(!directory || !secret, "Requires the isolated SQLite test server");
+  const created = await request.post("/api/rooms");
+  expect(created.status()).toBe(201);
+  const { id, hostToken } = await created.json();
+  const room = `/api/rooms/${id}`;
+  const host = authorization(hostToken);
+  expect(
+    (
+      await request.post(`${room}?row=0`, {
+        headers: host,
+        data: await jpeg("red"),
+      })
+    ).status(),
+  ).toBe(200);
+
+  const db = new DatabaseSync(path.resolve(directory!, "booth.sqlite"));
+  try {
+    db.prepare("UPDATE rooms SET expires_at = ? WHERE id = ?").run(
+      new Date(Date.now() - 1_200_000).toISOString(),
+      id,
+    );
+    expect((await request.get(room, { headers: host })).status()).toBe(410);
+    expect(
+      (
+        await request.post(`${room}?row=0`, {
+          headers: host,
+          data: await jpeg("blue"),
+        })
+      ).status(),
+    ).toBe(410);
+    expect(
+      (
+        await request.get(`${room}/photos?side=left&row=0`, { headers: host })
+      ).status(),
+    ).toBe(410);
+    expect((await request.post("/api/cleanup")).status()).toBe(404);
+    const cleaned = await request.post("/api/cleanup", {
+      headers: authorization(secret!),
+    });
+    expect(await cleaned.json()).toEqual({ removed: 1 });
+    expect((await request.get(room, { headers: host })).status()).toBe(404);
+    expect(
+      db.prepare("SELECT 1 FROM photos WHERE room = ?").get(id),
+    ).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
+
+test("solo strip supports camera, uploads, replacement and frame export", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Solo Strip/ }).click();
+  await page.getByRole("button", { name: "Choose a background" }).click();
+  await page.getByRole("button", { name: "Start photo booth" }).click();
+  await page.getByRole("button", { name: "Photo 1 Add photo" }).click();
+  const poseGuide = page.getByRole("checkbox", { name: "Pose guide" });
+  await expect(poseGuide).not.toBeChecked();
+  await poseGuide.focus();
+  await page.keyboard.press("Space");
+  await expect(
+    page.getByText("Look at the lens and give it a relaxed smile."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Open camera" }).click();
+  await expect(page.locator(".pose-framing")).toBeVisible();
+  await page.getByRole("button", { name: "Take photo" }).click();
+  await expect(page.getByLabel("Cropped photo preview")).toBeVisible();
+  await expect(page.locator(".pose-framing")).toHaveCount(0);
+  await page.getByRole("button", { name: "Use photo" }).click();
+  await expect(poseGuide).toBeChecked();
+  await expect(
+    page.getByText("Tilt your head slightly and lift one shoulder."),
+  ).toBeVisible();
+  await poseGuide.uncheck();
+  await expect(
+    page.getByText("Tilt your head slightly and lift one shoulder."),
+  ).toBeHidden();
+  await addPhoto(page, "#31a4d7");
+  await addPhoto(page, "#69b642");
+  await page.getByRole("button", { name: "Photo 1 Replace" }).click();
+  await addPhoto(page, "#e25342");
+  await page.getByRole("button", { name: "Lilac" }).click();
+  const bytes = await downloaded(page);
+  const data = await sharp(bytes).metadata();
+  expect([data.format, data.width, data.height]).toEqual(["jpeg", 720, 1500]);
+});
+
+test("themed grid fits mobile and keeps the original slot sizes in the preview and JPEG", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Solo Grid/ }).click();
+  await page.getByRole("button", { name: "Choose a background" }).click();
+  const slots = page.locator(".sample-photo");
+  const before = await slots.evaluateAll((images) =>
+    images.map((image) => image.getAttribute("style")),
+  );
+  await page.getByRole("radio", { name: "Halloween" }).check();
+  await expect(page.locator(".sample-sheet")).toHaveCSS(
+    "background-image",
+    /halloween\.webp/,
+  );
+  await expect(page.locator(".sample-sheet")).toHaveCSS(
+    "border-bottom-width",
+    "29px",
+  );
+  await expect(page.locator(".sample-sheet")).toHaveCSS(
+    "background-origin",
+    "border-box",
+  );
+  expect(
+    await slots.evaluateAll((images) =>
+      images.map((image) => image.getAttribute("style")),
+    ),
+  ).toEqual(before);
+  await page.getByRole("button", { name: "Start photo booth" }).click();
+  await expect(
+    page.getByRole("button", { name: "Download photo" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Photo 1 Add photo" }).click();
+  for (const color of ["#ff8b79", "#e8a73e", "#46898e", "#af62b6"])
+    await addPhoto(page, color);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+  const bytes = await downloaded(page);
+  const data = await sharp(bytes).metadata();
+  expect([data.width, data.height]).toEqual([1200, 1200]);
+  await expectPrintBackground(bytes, "halloween", 1200, 1200);
+  const firstTile = await sharp(bytes)
+    .extract({ left: 52, top: 52, width: 1, height: 1 })
+    .raw()
+    .toBuffer();
+  expect(firstTile[0]).toBeGreaterThan(235);
+  expect(firstTile[1]).toBeLessThan(155);
+});
+
+async function sharePhoto(page: Page, row: number, color: string) {
+  await addPhoto(page, color);
+  await page.getByRole("button", { name: `Share photo ${row}` }).click();
+  if (row === 4)
+    await expect(page.getByText("Your side is submitted")).toBeVisible();
+  else
+    await expect(
+      page.getByRole("button", { name: `Photo ${row} shared` }),
+    ).toBeDisabled();
+}
+
+test("legacy room links still accept one portrait per side", async ({
+  request,
+}) => {
+  const directory = process.env.PLAYWRIGHT_DATA;
+  test.skip(!directory, "Requires the isolated SQLite test server");
+  const created = await request.post("/api/rooms");
+  const { id, hostToken } = await created.json();
+  const db = new DatabaseSync(path.resolve(directory!, "booth.sqlite"));
+  try {
+    db.prepare("UPDATE rooms SET shot_count = 1 WHERE id = ?").run(id);
+  } finally {
+    db.close();
+  }
+  const room = `/api/rooms/${id}`;
+  const host = authorization(hostToken);
+  const entry = await request.post(room, {
+    headers: host,
+    data: await jpeg("red", 600, 1500),
+  });
+  expect(entry.status()).toBe(200);
+  const { guestToken, shotCount } = await entry.json();
+  expect(shotCount).toBe(1);
+  await request.post(room, {
+    headers: authorization(guestToken),
+    data: await jpeg("blue", 600, 1500),
+  });
+  const result = await request.get(`${room}/result`, { headers: host });
+  const { width, height } = await sharp(await result.body()).metadata();
+  expect([width, height]).toEqual([1200, 1500]);
+});
+
+test("shared backdrop cuts out both people and spans each pair in the JPEG", async ({
+  page,
+  browser,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Choose a background" }).click();
+  await expect(
+    page.getByRole("radio", { name: "Keep original backgrounds" }),
+  ).toBeChecked();
+  await page.getByRole("radio", { name: "Use a shared backdrop" }).check();
+  await page.getByLabel("Backdrop", { exact: true }).selectOption("christmas");
+  await expect(page.locator(".sample-sheet .print-backdrop")).toHaveCount(4);
+  await page.getByRole("button", { name: "Create a Duo room" }).click();
+  const invite = page.getByRole("textbox", { name: "Guest link" });
+  await expect(invite).toBeVisible();
+  const guestContext = await browser.newContext();
+  try {
+    const guest = await guestContext.newPage();
+    await guest.goto(await invite.inputValue());
+    for (const [index, participant] of [page, guest].entries()) {
+      const delegateMessages: string[] = [];
+      participant.on("console", (message) => {
+        if (
+          message
+            .text()
+            .includes("Created TensorFlow Lite XNNPACK delegate for CPU.")
+        ) {
+          delegateMessages.push(message.type());
+        }
+      });
+      await expect(
+        participant.getByText("Christmas backdrop", { exact: true }),
+      ).toBeVisible();
+      const layer = participant.locator(".sheet .print-backdrop").first();
+      await expect(layer).toHaveCSS("background-image", /christmas\.webp/);
+      await participant
+        .locator('input[type="file"]')
+        .setInputFiles(
+          path.resolve(`public/booth-samples/portrait-${index}.webp`),
+        );
+      const crop = participant.getByLabel("Cropped photo preview");
+      await expect(crop).toBeVisible({ timeout: 30_000 });
+      const alpha = await crop.evaluate((canvas: HTMLCanvasElement) => {
+        const context = canvas.getContext("2d");
+        return [
+          context?.getImageData(0, 0, 1, 1).data[3],
+          context?.getImageData(280, 256, 1, 1).data[3],
+        ];
+      });
+      expect(alpha[0]).toBeLessThan(12);
+      expect(alpha[1]).toBeGreaterThan(240);
+      await expect.poll(() => delegateMessages).toContain("info");
+      expect(delegateMessages).not.toContain("error");
+      await participant.getByRole("button", { name: "Use photo" }).click();
+      await participant.getByRole("button", { name: "Share photo 1" }).click();
+      await expect(
+        participant.getByRole("button", { name: "Photo 1 shared" }),
+      ).toBeDisabled();
+    }
+    const endpoint =
+      "/api" + new URL(page.url()).pathname.replace("/room/", "/rooms/");
+    const hostToken = new URL(page.url()).hash.slice(1);
+    const guestToken = new URL(guest.url()).hash.slice(1);
+    const photo = await request.get(`${endpoint}/photos?side=left&row=0`, {
+      headers: authorization(guestToken),
+    });
+    expect(photo.headers()["content-type"]).toBe("image/png");
+    expect((await sharp(await photo.body()).metadata()).hasAlpha).toBe(true);
+    await fillCutoutRows(request, endpoint, [hostToken, guestToken]);
+    const jpeg = await downloaded(page);
+    await expectContinuousBackdrop(jpeg);
+  } finally {
+    await guestContext.close();
+  }
+});
+
+async function fillCutoutRows(
+  request: import("@playwright/test").APIRequestContext,
+  endpoint: string,
+  tokens: string[],
+) {
+  const empty = await sharp({
+    create: { width: 560, height: 512, channels: 4, background: "#00000000" },
+  })
+    .png()
+    .toBuffer();
+  for (const token of tokens) {
+    for (const row of [1, 2, 3]) {
+      const response = await request.post(`${endpoint}?row=${row}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "image/png",
+        },
+        data: empty,
+      });
+      expect(response.status()).toBe(200);
+    }
+  }
+}
+
+async function expectContinuousBackdrop(jpeg: Buffer) {
+  const wallpaper = await sharp("public/booth-backgrounds/christmas.webp")
+    .resize(1120, 512, { fit: "cover" })
+    .toBuffer();
+  for (const left of [328, 550, 558, 560, 870]) {
+    const point = { left, top: 130, width: 1, height: 1 };
+    const expected = await sharp(wallpaper).extract(point).raw().toBuffer();
+    const actual = await sharp(jpeg)
+      .extract({ ...point, left: left + 104, top: 738 })
+      .raw()
+      .toBuffer();
+    for (const channel of [0, 1, 2])
+      expect(Math.abs(actual[channel] - expected[channel])).toBeLessThan(25);
+  }
+}
+
+for (const guestFirst of [true, false]) {
+  test(`duo finishes with the ${guestFirst ? "guest" : "host"} submitting first`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Choose a background" }).click();
+    if (!guestFirst)
+      await page.getByRole("radio", { name: "Christmas" }).check();
+    await page.getByRole("button", { name: "Create a Duo room" }).click();
+    const invite = page.getByRole("textbox", { name: "Guest link" });
+    await expect(invite).toBeVisible();
+    const guestContext = await browser.newContext();
+    try {
+      const guest = await guestContext.newPage();
+      await guest.goto(await invite.inputValue());
+      if (!guestFirst) {
+        await expect(page.locator(".sheet")).toHaveCSS(
+          "background-image",
+          /christmas\.webp/,
+        );
+        await expect(guest.locator(".sheet")).toHaveCSS(
+          "background-image",
+          /christmas\.webp/,
+        );
+        const hostGuide = page.getByRole("checkbox", { name: "Pose guide" });
+        await hostGuide.check();
+        await expect(
+          guest.getByRole("checkbox", { name: "Pose guide" }),
+        ).not.toBeChecked();
+        await page
+          .getByRole("button", { name: "Photo 2", exact: true })
+          .click();
+        await expect(
+          page.getByText(
+            "Turn toward the right edge of your preview and laugh.",
+          ),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Photo 1", exact: true })
+          .click();
+      }
+      await expect(
+        guest.getByText(
+          "You’re filling the right side. Share four photos to finish the print.",
+        ),
+      ).toBeVisible();
+      await expect(
+        guest.getByRole("textbox", { name: "Guest link" }),
+      ).toHaveCount(0);
+      const [first, second] = guestFirst ? [guest, page] : [page, guest];
+      const firstColor = guestFirst ? "#33e266" : "#ee3355";
+      const secondColor = guestFirst ? "#ee3355" : "#33e266";
+      await addPhoto(first, firstColor);
+      const shareFirst = first.getByRole("button", { name: "Share photo 1" });
+      if (!guestFirst) {
+        const firstUpload = /\/api\/rooms\/[^/?]+\?row=0$/;
+        await first.route(firstUpload, async (route) => {
+          if (route.request().method() !== "POST") return route.fallback();
+          await route.fulfill({
+            status: 503,
+            json: { error: "Please try again." },
+          });
+        });
+        await shareFirst.click();
+        await expect(
+          first.getByRole("alert").getByText("Please try again."),
+        ).toBeVisible();
+        await first.unroute(firstUpload);
+      }
+      await shareFirst.click();
+      const otherPhoto = second.getByRole("img", {
+        name: guestFirst ? "Guest photo 1" : "Host photo 1",
+      });
+      await expect(otherPhoto).toBeVisible();
+      await expect
+        .poll(() =>
+          otherPhoto.evaluate((img) => (img as HTMLImageElement).naturalWidth),
+        )
+        .toBe(560);
+      await expect(
+        second.getByRole("button", { name: "Download photo" }),
+      ).toHaveCount(0);
+      await first.reload();
+      await expect(
+        first.getByRole("img", { name: "Your photo 1" }),
+      ).toBeVisible();
+      for (const row of [2, 3, 4]) await sharePhoto(first, row, firstColor);
+      await expect(first.getByText("Your side is submitted")).toBeVisible();
+      for (const row of [1, 2, 3]) await sharePhoto(second, row, secondColor);
+      await addPhoto(second, secondColor);
+      await second.getByRole("button", { name: "Share photo 4" }).click();
+      await expect(second.getByText("Your strip is ready")).toBeVisible();
+      await first.reload();
+      const [hostImage, guestImage] = await Promise.all([
+        downloaded(page),
+        downloaded(guest),
+      ]);
+      expect(createHash("sha256").update(hostImage).digest("hex")).toBe(
+        createHash("sha256").update(guestImage).digest("hex"),
+      );
+      const data = await sharp(hostImage).metadata();
+      expect([data.width, data.height]).toEqual([1328, 2344]);
+      if (!guestFirst) {
+        await expectPrintBackground(hostImage, "christmas", 1328, 2344, [
+          { left: 72, top: 336 },
+          { left: 1256, top: 336 },
+          { left: 180, top: 48 },
+          { left: 180, top: 2264 },
+        ]);
+      }
+      for (const top of [336, 864, 1392, 1920]) {
+        const left = await sharp(hostImage)
+          .extract({ top, left: 663, width: 1, height: 1 })
+          .raw()
+          .toBuffer();
+        const right = await sharp(hostImage)
+          .extract({ top, left: 664, width: 1, height: 1 })
+          .raw()
+          .toBuffer();
+        expect(left[0]).toBeGreaterThan(left[1]);
+        expect(right[1]).toBeGreaterThan(right[0]);
+      }
+    } finally {
+      await guestContext.close();
+    }
+  });
+}
+
+test("room API rejects bad images and links, tolerates simultaneous submissions, and protects results", async ({
+  request,
+}) => {
+  const create = await request.post("/api/rooms");
+  expect(create.status()).toBe(201);
+  const { id, hostToken } = await create.json();
+  const room = `/api/rooms/${id}`;
+  const host = authorization(hostToken);
+  const first = `${room}?row=0`;
+  const preview = `${room}/photos?side=left&row=0`;
+  expect((await request.get(room)).status()).toBe(404);
+  expect((await request.get(preview)).status()).toBe(404);
+  expect((await request.get(preview, { headers: host })).status()).toBe(404);
+  expect(
+    (
+      await request.post(`${room}?row=4`, {
+        headers: host,
+        data: await jpeg("red"),
+      })
+    ).status(),
+  ).toBe(400);
+  expect(
+    (await request.get(`${room}/result`, { headers: host })).status(),
+  ).toBe(409);
+  expect(
+    (
+      await request.post(first, {
+        headers: host,
+        data: await jpeg("red", 80, 120),
+      })
+    ).status(),
+  ).toBe(422);
+  const red = await jpeg("red");
+  const blue = await jpeg("blue");
+  const results = await Promise.all(
+    [red, blue].map((data) => request.post(first, { headers: host, data })),
+  );
+  expect(results.map((result) => result.status())).toEqual([200, 200]);
+  const retry = await request.post(first, {
+    headers: host,
+    data: await jpeg("lime"),
+  });
+  const { guestToken, photos, submitted } = await retry.json();
+  expect(photos).toEqual({ left: [0], right: [] });
+  expect(submitted).toEqual({ left: false, right: false });
+  const guest = authorization(guestToken);
+  const result = await request.get(preview, { headers: guest });
+  expect(result.status()).toBe(200);
+  expect(
+    (await request.get(`${room}/result`, { headers: guest })).status(),
+  ).toBe(409);
+  const color = await sharp(await result.body())
+    .extract({ top: 100, left: 100, width: 1, height: 1 })
+    .raw()
+    .toBuffer();
+  expect(color[1]).toBeLessThan(10);
+});

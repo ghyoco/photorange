@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.env*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+.data/
+.playwright/
+test-results/
+playwright-report/
+.vercel/
+/frontend/public/vision-wasm/
+AGENTS.md
