@@ -3,6 +3,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createClient } from "@supabase/supabase-js";
 import type { Background } from "@/lib/backgrounds";
+import type { RoomChange } from "@/lib/room-events";
+import { realtimeConfig } from "./realtime";
 import { duoReadyWindow, duoRoundWindow } from "@/lib/shoot";
 import {
   duoRoles,
@@ -31,6 +33,7 @@ export type Room = {
 type Store = {
   create(room: Room): Promise<void>;
   room(id: string): Promise<Room | null>;
+  notify?: (id: string, change: RoomChange) => Promise<void>;
   setReady(id: string, role: Role, at: number): Promise<void>;
   clearReady(id: string, role: Role, at: number): Promise<void>;
   photos(id: string): Promise<RoomPhotos>;
@@ -200,7 +203,17 @@ function hostedStore(url: string, key: string): Store {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const images = client.storage.from("duo-photos");
+  const notify: Store["notify"] = realtimeConfig()
+    ? async (id, change) => {
+        const { error } = await client.rpc("booth_notify", {
+          room_id: id,
+          change,
+        });
+        if (error) throw error;
+      }
+    : undefined;
   return {
+    notify,
     async create(room) {
       const { error } = await client.from("booth_rooms").insert(room);
       if (error) throw error;

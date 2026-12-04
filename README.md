@@ -8,6 +8,8 @@ Split Duo also supports a shared backdrop across each photo pair. The browser cu
 
 Timed shoots capture each remaining photo in order. Turn on pose prompts or countdown sound, then review and retake individual photos. In a fresh Duo room, both people can open their cameras and tap **Ready together** to share a countdown. They can also shoot on their own time.
 
+Active hosted rooms can use private Supabase Realtime notifications to refresh photos and readiness. Requests still check the room links before reading or changing room data. Polling covers connection failures and ends when both participants have shared their photos.
+
 The live AR props use the [MediaPipe Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker). The bundled [float16 model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) runs in the browser after a filter is selected. The selected props are drawn into the captured photo.
 
 ## Local development
@@ -38,3 +40,5 @@ npm run build
 4. Open a room across two devices on the production URL. Try both roles and download the result from each. Verify camera access on iOS Safari and Android Chrome. To verify cleanup, use a test room, move its `expires_at` into the past via the SQL editor, and confirm the next job removes both photos and the record. Check the Vercel request log for cleanup failures.
 
 Use separate Supabase projects for production and previews if you enable hosted previews. Solo photos stay in browser memory. Duo room links act as role credentials, so share only the guest link and keep the host link for re-entry.
+
+To enable private Realtime, apply the Duo Realtime migration and set `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_REALTIME_JWT_SECRET` in the same Vercel environment. Use a publishable key and the project's enabled legacy JWT signing secret from that same Supabase project. Keep the signing secret server-side. The room API gives each verified participant a short-lived token scoped to that room. When either variable is missing, Duo uses polling.

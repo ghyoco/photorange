@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -740,4 +740,110 @@ test("private Duo artwork can fill the border and bridge both cutouts", async ({
     expect(pixel[0]).toBeLessThan(70);
     expect(pixel[2]).toBeGreaterThan(190);
   }
+});
+
+test("Duo reacts to private broadcasts and stops refreshing after completion", async ({
+  page,
+  request,
+}) => {
+  const created = await request.post("/api/rooms");
+  const { id, hostToken } = await created.json();
+  const room = `/api/rooms/${id}`;
+  const host = authorization(hostToken);
+  const { guestToken } = await (
+    await request.get(room, { headers: host })
+  ).json();
+  const guest = authorization(guestToken);
+  const topic = `photorange:${id}`;
+  const exp = Math.floor(Date.now() / 1000) + 600;
+  const payload = Buffer.from(
+    JSON.stringify({ exp, role: "authenticated" }),
+  ).toString("base64url");
+  await page.route(`**${room}/events`, (route) =>
+    route.fulfill({
+      json: {
+        url: "https://photorange-realtime.test",
+        publishableKey: "sb_publishable_test",
+        topic,
+        jwt: `eyJhbGciOiJIUzI1NiJ9.${payload}.fixture`,
+        expiresAt: exp * 1000,
+      },
+    }),
+  );
+  let connection: WebSocketRoute | undefined;
+  await page.routeWebSocket(
+    /photorange-realtime\.test\/realtime\/v1\/websocket/,
+    (socket) => {
+      socket.onMessage((message) => {
+        const [joinRef, ref, channel, event, details] = JSON.parse(
+          String(message),
+        );
+        if (
+          event !== "phx_join" &&
+          event !== "heartbeat" &&
+          event !== "phx_leave"
+        )
+          return;
+        if (event === "phx_join") {
+          expect(channel).toBe(`realtime:${topic}`);
+          expect(details.config.private).toBe(true);
+          connection = socket;
+        }
+        socket.send(
+          JSON.stringify([
+            joinRef,
+            ref,
+            channel,
+            "phx_reply",
+            { status: "ok", response: {} },
+          ]),
+        );
+      });
+    },
+  );
+  const announce = () =>
+    connection!.send(
+      JSON.stringify([
+        null,
+        null,
+        `realtime:${topic}`,
+        "broadcast",
+        { event: "photo", type: "broadcast", payload: {} },
+      ]),
+    );
+  const tile = await jpeg("pink");
+  async function submit(headers: Record<string, string>, row: number) {
+    const response = await request.post(`${room}?row=${row}`, {
+      headers,
+      data: tile,
+    });
+    expect(response.status()).toBe(200);
+  }
+
+  await page.goto(`/room/${id}#${guestToken}`);
+  await expect.poll(() => Boolean(connection)).toBe(true);
+  await expect(
+    page.getByText("You shared 0 of 4. Host shared 0 of 4."),
+  ).toBeVisible();
+  await submit(host, 0);
+  announce();
+  await expect(
+    page.getByText("You shared 0 of 4. Host shared 1 of 4."),
+  ).toBeVisible({ timeout: 2500 });
+  await Promise.all([
+    ...[1, 2, 3].map((row) => submit(host, row)),
+    ...[0, 1, 2, 3].map((row) => submit(guest, row)),
+  ]);
+  announce();
+  await expect(
+    page.getByRole("button", { name: "Download photo" }),
+  ).toBeEnabled();
+  await expect(
+    page.waitForRequest(
+      (incoming) =>
+        incoming.method() === "GET" &&
+        new URL(incoming.url()).pathname === room,
+      { timeout: 5500 },
+    ),
+  ).rejects.toThrow(/Timeout/);
 });

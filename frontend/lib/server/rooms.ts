@@ -7,6 +7,8 @@ import {
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
+import { after } from "next/server";
+import type { RoomChange } from "@/lib/room-events";
 import {
   backgroundAsset,
   backgrounds,
@@ -26,6 +28,7 @@ import {
   type Slot,
 } from "@/lib/layouts";
 import { boothStore } from "./store";
+import { realtimeConfig, roomEventAccess } from "./realtime";
 import { duoReadyWindow, duoStartDelay, type DuoTiming } from "@/lib/shoot";
 
 class RoomError extends Error {
@@ -208,6 +211,29 @@ export async function getRoom(request: Request, id: string) {
   return json(await status(await identify(request, id)));
 }
 
+export async function getRoomEvents(request: Request, id: string) {
+  const config = realtimeConfig();
+  if (!config) return new Response(null, { status: 204, headers });
+  const { room } = await identify(request, id);
+  return json(roomEventAccess(config, room.id, room.expires_at));
+}
+
+function notifyRoom(
+  store: ReturnType<typeof boothStore>,
+  id: string,
+  change: RoomChange,
+) {
+  const notify = store.notify;
+  if (!notify) return;
+  after(async () => {
+    try {
+      await notify(id, change);
+    } catch {
+      console.warn("Duo update could not be broadcast.");
+    }
+  });
+}
+
 export async function getRoomArtwork(request: Request, id: string) {
   const { store } = await identify(request, id);
   const artwork = await store.photo(id, "artwork", "jpeg");
@@ -221,10 +247,15 @@ export async function roomTiming(request: Request, id: string) {
   const serverReceived = Date.now();
   const { store, room, role } = await identify(request, id);
   const now = Date.now();
-  if (request.method === "POST") await store.setReady(id, role, now);
+  if (request.method === "POST") {
+    await store.setReady(id, role, now);
+    notifyRoom(store, id, "timing");
+  }
   const at = Number(new URL(request.url).searchParams.get("at"));
-  if (request.method === "DELETE" && Number.isSafeInteger(at) && at > 0)
+  if (request.method === "DELETE" && Number.isSafeInteger(at) && at > 0) {
     await store.clearReady(id, role, at);
+    notifyRoom(store, id, "timing");
+  }
   const current = request.method === "GET" ? room : await store.room(id);
   if (!current) throw new RoomError(404, "This room link is unavailable.");
   const left = current.left_ready_at ?? null;
@@ -333,6 +364,7 @@ export async function submitRoom(request: Request, id: string) {
   if (Date.parse(room.expires_at) <= Date.now())
     throw new RoomError(410, "This room has expired.");
   await store.put(id, photoKey(role, row), bytes, format);
+  notifyRoom(store, id, "photo");
   return json(await status(context));
 }
 

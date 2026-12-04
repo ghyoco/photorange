@@ -18,6 +18,7 @@ export async function roomRequest(
     row?: number;
     result?: boolean;
     artwork?: boolean;
+    events?: boolean;
     timing?: { method: "GET" | "POST" | "DELETE"; at?: number };
     photo?: { side: Role; row: number };
     signal?: AbortSignal;
@@ -25,17 +26,19 @@ export async function roomRequest(
 ) {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (options.body) headers["Content-Type"] = options.body.type;
-  const endpoint = options.timing
-    ? `/timing${options.timing.at ? `?at=${options.timing.at}` : ""}`
-    : options.artwork
-      ? "/artwork"
-      : options.photo
-        ? `/photos?side=${options.photo.side}&row=${options.photo.row}`
-        : options.result
-          ? "/result"
-          : options.row !== undefined
-            ? `?row=${options.row}`
-            : "";
+  const endpoint = options.events
+    ? "/events"
+    : options.timing
+      ? `/timing${options.timing.at ? `?at=${options.timing.at}` : ""}`
+      : options.artwork
+        ? "/artwork"
+        : options.photo
+          ? `/photos?side=${options.photo.side}&row=${options.photo.row}`
+          : options.result
+            ? "/result"
+            : options.row !== undefined
+              ? `?row=${options.row}`
+              : "";
   const response = await fetch(
     `/api/rooms/${encodeURIComponent(id)}${endpoint}`,
     {

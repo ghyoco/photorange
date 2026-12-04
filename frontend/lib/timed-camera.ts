@@ -1,25 +1,35 @@
 import { fetchTiming } from "./room-client";
 import { duoReadyWindow } from "./shoot";
+import type { RoomEvents } from "./room-events";
 
-export type DuoCredentials = { id: string; token: string };
+export type DuoCredentials = { id: string; token: string; events?: RoomEvents };
 
-export function pause(milliseconds: number, signal: AbortSignal) {
+export function pause(
+  milliseconds: number,
+  signal: AbortSignal,
+  events?: RoomEvents,
+) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
     function cancel() {
       window.clearTimeout(timer);
+      events?.removeEventListener("timing", wake);
       reject(signal.reason);
     }
-    const timer = window.setTimeout(() => {
+    function wake() {
+      window.clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
+      events?.removeEventListener("timing", wake);
       resolve();
-    }, milliseconds);
+    }
+    const timer = window.setTimeout(wake, milliseconds);
     signal.addEventListener("abort", cancel, { once: true });
+    events?.addEventListener("timing", wake, { once: true });
   });
 }
 
 export async function pairedStart(
-  { id, token }: DuoCredentials,
+  { id, token, events }: DuoCredentials,
   signal: AbortSignal,
 ) {
   let timing = await fetchTiming(id, token, { method: "POST" });
@@ -38,7 +48,7 @@ export async function pairedStart(
         return localStart;
       }
       if (timing.serverNow - at >= duoReadyWindow) break;
-      await pause(650, signal);
+      await pause(events?.connected ? 2500 : 650, signal, events);
       timing = await fetchTiming(id, token, { method: "GET" });
     }
     throw new Error(

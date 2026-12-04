@@ -19,6 +19,7 @@ import { backdropName } from "@/lib/backgrounds";
 import { duoLayout, type RoomStatus } from "@/lib/layouts";
 import { downloadPhoto, duoCrop } from "@/lib/photos";
 import { poseHint } from "@/lib/poses";
+import { RoomEvents } from "@/lib/room-events";
 import {
   fetchStatus,
   mergeStatus,
@@ -29,6 +30,7 @@ import { Capture } from "./capture";
 import { Preview } from "./preview";
 import { SequenceCapture } from "./sequence-capture";
 import { useRoomArtwork } from "./use-room-artwork";
+import { useRoom } from "./use-room";
 
 const roomLink = () => window.location.href;
 const serverLink = () => null;
@@ -36,62 +38,6 @@ const serverLink = () => null;
 function subscribeLink(read: () => void) {
   window.addEventListener("hashchange", read);
   return () => window.removeEventListener("hashchange", read);
-}
-
-function useRoom(id: string, token: string | null) {
-  const [status, setStatus] = useState<RoomStatus | null>(null);
-  const [problem, setProblem] = useState<{
-    message: string;
-    terminal: boolean;
-  } | null>(null);
-
-  useEffect(() => {
-    if (token === null) return;
-    const controller = new AbortController();
-    let pending = false;
-    let terminal = false;
-    const refresh = async () => {
-      if (pending || terminal || document.hidden) return;
-      pending = true;
-      try {
-        const next = await fetchStatus(id, token, {
-          signal: AbortSignal.any([
-            controller.signal,
-            AbortSignal.timeout(12000),
-          ]),
-        });
-        if (controller.signal.aborted) return;
-        setStatus((previous) => mergeStatus(previous, next));
-        setProblem(null);
-      } catch (failure) {
-        if (controller.signal.aborted) return;
-        terminal =
-          failure instanceof RequestError &&
-          [404, 410].includes(failure.status);
-        setProblem({
-          terminal,
-          message:
-            failure instanceof RequestError
-              ? failure.message
-              : "Could not reach the room. Retrying…",
-        });
-      } finally {
-        pending = false;
-      }
-    };
-    void refresh();
-    const interval = window.setInterval(refresh, 5000);
-    document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      controller.abort();
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [token, id]);
-
-  return { status, setStatus, problem };
 }
 
 function usePortrait(id: string, token: string, ready: boolean, retry: number) {
@@ -179,7 +125,8 @@ export function RoomBooth({ id }: { id: string }) {
 
 function RoomSession({ id, link }: { id: string; link: string | null }) {
   const token = link === null ? null : new URL(link).hash.slice(1);
-  const { status, setStatus, problem } = useRoom(id, token);
+  const [events] = useState(() => new RoomEvents());
+  const { status, setStatus, problem } = useRoom(id, token, events);
   const [drafts, setDrafts] = useState<Record<number, HTMLCanvasElement>>({});
   const [selection, setSelection] = useState<{
     row: number;
@@ -293,7 +240,11 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                 <SequenceCapture
                   targets={targets}
                   role={role}
-                  duo={targets.length === shotCount ? { id, token } : undefined}
+                  duo={
+                    targets.length === shotCount
+                      ? { id, token, events }
+                      : undefined
+                  }
                   cutout={sceneBackground !== undefined}
                   poseGuide={poseGuide}
                   onPoseGuide={setPoseGuide}
