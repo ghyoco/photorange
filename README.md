@@ -2,9 +2,13 @@
 
 Take three photos for a solo strip or four for a solo grid. In Split Duo, share four photos each from separate devices. Each shared photo appears in both previews, and both people can download the four-row JPEG once all eight photos are in.
 
-After picking a layout, choose a plain or illustrated print background. Split Duo uses the host’s choice for both links and both downloads.
+After picking a layout, choose a theme or upload your own JPEG, PNG, or WebP artwork. Use a 2400 × 2400 px master with details near the center. Photorange fills the print with a centered crop, so the same artwork also works as the wide backdrop behind each Duo pair. Split Duo uses the host’s choices for both links and both downloads.
 
 Split Duo also supports a shared backdrop across each photo pair. The browser cuts out the person with the [MediaPipe Selfie Segmenter](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square), and the server receives transparent crops after users choose to share them.
+
+Timed shoots capture each remaining photo in order. Turn on pose prompts or countdown sound, then review and retake individual photos. In a fresh Duo room, both people can open their cameras and tap **Ready together** to share a countdown. They can also shoot on their own time.
+
+The live AR props use the [MediaPipe Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker). The bundled [float16 model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) runs in the browser after a filter is selected. The selected props are drawn into the captured photo.
 
 ## Local development
 

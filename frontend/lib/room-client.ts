@@ -1,4 +1,5 @@
 import type { Role, RoomStatus } from "./layouts";
+import type { DuoTiming } from "./shoot";
 
 export class RequestError extends Error {
   constructor(
@@ -16,23 +17,29 @@ export async function roomRequest(
     body?: Blob;
     row?: number;
     result?: boolean;
+    artwork?: boolean;
+    timing?: { method: "GET" | "POST" | "DELETE"; at?: number };
     photo?: { side: Role; row: number };
     signal?: AbortSignal;
   } = {},
 ) {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (options.body) headers["Content-Type"] = options.body.type;
-  const endpoint = options.photo
-    ? `/photos?side=${options.photo.side}&row=${options.photo.row}`
-    : options.result
-      ? "/result"
-      : options.row !== undefined
-        ? `?row=${options.row}`
-        : "";
+  const endpoint = options.timing
+    ? `/timing${options.timing.at ? `?at=${options.timing.at}` : ""}`
+    : options.artwork
+      ? "/artwork"
+      : options.photo
+        ? `/photos?side=${options.photo.side}&row=${options.photo.row}`
+        : options.result
+          ? "/result"
+          : options.row !== undefined
+            ? `?row=${options.row}`
+            : "";
   const response = await fetch(
     `/api/rooms/${encodeURIComponent(id)}${endpoint}`,
     {
-      method: options.body ? "POST" : "GET",
+      method: options.timing?.method ?? (options.body ? "POST" : "GET"),
       headers,
       body: options.body,
       cache: "no-store",
@@ -46,6 +53,25 @@ export async function roomRequest(
     throw new RequestError(response.status, data.error);
   }
   return response;
+}
+
+export async function fetchTiming(
+  id: string,
+  token: string,
+  timing: { method: "GET" | "POST" | "DELETE"; at?: number },
+): Promise<DuoTiming & { offset: number }> {
+  const sent = Date.now();
+  const response = await roomRequest(id, token, {
+    timing,
+    signal: AbortSignal.timeout(5000),
+  });
+  const data: DuoTiming = await response.json();
+  const received = Date.now();
+  const transit = Math.max(
+    0,
+    received - sent - (data.serverNow - data.serverReceived),
+  );
+  return { ...data, offset: data.serverNow - (received - transit / 2) };
 }
 
 export async function fetchStatus(

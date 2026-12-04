@@ -4,6 +4,7 @@ export const backgrounds = {
   christmas: { name: "Christmas", color: "#f4eadd" },
   halloween: { name: "Halloween", color: "#ddd0ef" },
   "kpop-idol": { name: "K-pop Idol", color: "#deddf8" },
+  custom: { name: "Custom artwork", color: "#fff4fa" },
 } as const;
 
 export type Background = keyof typeof backgrounds;
@@ -16,12 +17,17 @@ export function isBackground(value: unknown): value is Background {
 }
 
 export function backgroundAsset(background: Background, thumbnail = false) {
-  if (background === "plain") return null;
+  if (background === "plain" || background === "custom") return null;
   return `/booth-backgrounds/${background}${thumbnail ? "-thumb" : ""}.webp`;
 }
 
-export function backgroundStyle(background: Background, thumbnail = false) {
-  const asset = backgroundAsset(background, thumbnail);
+export function backgroundStyle(
+  background: Background,
+  thumbnail = false,
+  artwork?: string,
+) {
+  const asset =
+    background === "custom" ? artwork : backgroundAsset(background, thumbnail);
   return {
     backgroundColor: backgrounds[background].color,
     backgroundImage: asset ? `url("${asset}")` : undefined,

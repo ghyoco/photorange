@@ -44,6 +44,8 @@ function TilePhoto({ source }: { source: HTMLCanvasElement }) {
 type PreviewProps = {
   mode: Mode;
   background?: Background;
+  artwork?: string;
+  finished?: boolean;
   sceneBackground?: Background;
   photos?: (HTMLCanvasElement | null)[];
   shared?: { id: string; token: string; photos: RoomPhotos };
@@ -57,6 +59,8 @@ type PreviewProps = {
 export function Preview({
   mode,
   background = "plain",
+  artwork,
+  finished,
   sceneBackground,
   photos = [],
   shared,
@@ -68,10 +72,11 @@ export function Preview({
 }: PreviewProps) {
   const layout = mode === "duo" ? duoLayout(shotCount) : layouts[mode];
   const duoStrip = mode === "duo" && shotCount === 4;
+  const fullSheet = duoStrip || background === "custom";
   const paper =
     background === "plain"
       ? { backgroundColor: color ?? (duoStrip ? duoPrintColor : undefined) }
-      : backgroundStyle(background);
+      : backgroundStyle(background, false, artwork);
   return (
     <section
       className={`stage stage-${mode}`}
@@ -97,8 +102,8 @@ export function Preview({
         </div>
       )}
       <div
-        className={`photo-frame frame-${mode}${duoStrip ? " frame-duo-strip" : ""}`}
-        style={duoStrip ? undefined : paper}
+        className={`photo-frame frame-${mode}${duoStrip ? " frame-duo-strip" : ""}${fullSheet ? " frame-full-sheet" : ""}`}
+        style={fullSheet ? undefined : paper}
       >
         {mode === "duo" && (
           <div className="print-columns" aria-hidden="true">
@@ -110,10 +115,10 @@ export function Preview({
           </div>
         )}
         <div
-          className="sheet"
+          className={finished ? "sheet print-finished" : "sheet"}
           style={{
             aspectRatio: layout.width / layout.height,
-            ...(duoStrip ? paper : {}),
+            ...(fullSheet ? paper : {}),
           }}
         >
           {!result &&
@@ -125,7 +130,7 @@ export function Preview({
                 aria-hidden="true"
                 style={{
                   ...slotStyle(layout, row),
-                  ...backgroundStyle(sceneBackground),
+                  ...backgroundStyle(sceneBackground, false, artwork),
                 }}
               />
             ))}

@@ -2,16 +2,19 @@
 
 import { Camera, Check, ImagePlus, RotateCcw, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
-import type { Slot } from "@/lib/layouts";
+import { videoStyle, type Slot } from "@/lib/layouts";
 import { backgroundStyle, type Background } from "@/lib/backgrounds";
 import { removePersonBackground } from "@/lib/segmentation";
 import {
-  cameraPhoto,
+  applyProp,
+  captureFrame,
   cropSurface,
   initialCrop,
+  openCameraStream,
   paintCrop,
   uploadedPhoto,
 } from "@/lib/photos";
+import { FaceFilter, useFaceFilter } from "./face-filter";
 
 export function Capture({
   slot,
@@ -20,12 +23,14 @@ export function Capture({
   label,
   pose,
   sceneBackground,
+  artwork,
 }: {
   slot: Slot;
   onSave: (photo: HTMLCanvasElement) => void;
   onCancel?: () => void;
   label: string;
   sceneBackground?: Background;
+  artwork?: string;
   pose: {
     hint: string;
     enabled: boolean;
@@ -39,12 +44,14 @@ export function Capture({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLCanvasElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const request = useRef(0);
   const countTimer = useRef<number | undefined>(undefined);
   const hintId = useId();
+  const filter = useFaceFilter(video, overlay, camera === "on");
 
   useEffect(
     () => () => {
@@ -74,18 +81,7 @@ export function Capture({
     setError("");
     setCamera("starting");
     try {
-      if (!navigator.mediaDevices?.getUserMedia)
-        throw new Error(
-          "Camera access is unavailable here. Upload a photo instead.",
-        );
-      const media = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: "user",
-          width: { ideal: 1920 },
-          height: { ideal: 1440 },
-        },
-      });
+      const media = await openCameraStream();
       if (current !== request.current || !video.current) {
         media.getTracks().forEach((track) => track.stop());
         return;
@@ -121,9 +117,12 @@ export function Capture({
         throw new Error(
           "The camera stopped. Open it again to retake the photo.",
         );
-      const photo = cameraPhoto(video.current);
+      const { photo, prop } = captureFrame(
+        video.current,
+        filter.prop === "none" ? null : overlay.current,
+      );
       stopCamera();
-      void preparePhoto(() => photo);
+      void preparePhoto(() => photo, prop);
     } catch (failure) {
       setCountdown(null);
       setError(
@@ -144,6 +143,7 @@ export function Capture({
 
   async function preparePhoto(
     load: () => HTMLCanvasElement | Promise<HTMLCanvasElement>,
+    prop?: HTMLCanvasElement,
   ) {
     const current = request.current;
     setError("");
@@ -157,7 +157,7 @@ export function Capture({
           : await removePersonBackground(photo);
       if (current !== request.current) return;
       setCrop(initialCrop);
-      setSource(prepared);
+      setSource(applyProp(prepared, prop));
     } catch (failure) {
       if (current === request.current)
         setError(
@@ -229,7 +229,7 @@ export function Capture({
             style={
               sceneBackground === undefined
                 ? undefined
-                : backgroundStyle(sceneBackground)
+                : backgroundStyle(sceneBackground, false, artwork)
             }
           />
           <div className="crop-controls">
@@ -277,11 +277,13 @@ export function Capture({
             {pose.hint}
           </p>
           {camera !== "off" && (
-            <div
-              className="video-wrap"
-              style={{ aspectRatio: slot.width / slot.height }}
-            >
+            <div className="video-wrap" style={videoStyle(slot)}>
               <video ref={video} autoPlay playsInline muted />
+              <canvas
+                className="face-overlay"
+                ref={overlay}
+                aria-hidden="true"
+              />
               {pose.enabled && (
                 <div className="pose-framing" aria-hidden="true" />
               )}
@@ -291,6 +293,9 @@ export function Capture({
                 </span>
               )}
             </div>
+          )}
+          {camera === "on" && (
+            <FaceFilter filter={filter} disabled={countdown !== null} />
           )}
           <div className="editor-actions">
             {camera === "off" && (

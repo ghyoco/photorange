@@ -1,6 +1,13 @@
 "use client";
 
-import { Camera, Check, ChevronLeft, Download, Plus } from "lucide-react";
+import {
+  Camera,
+  Check,
+  ChevronLeft,
+  Download,
+  Plus,
+  Timer,
+} from "lucide-react";
 import { useState } from "react";
 import type { Background } from "@/lib/backgrounds";
 import { frames, layouts, type Mode } from "@/lib/layouts";
@@ -8,14 +15,17 @@ import { composeSolo, downloadPhoto } from "@/lib/photos";
 import { poseHint } from "@/lib/poses";
 import { Capture } from "./capture";
 import { Preview } from "./preview";
+import { SequenceCapture } from "./sequence-capture";
 
 export function SoloBooth({
   mode,
   background,
+  artwork,
   goBack,
 }: {
   mode: Exclude<Mode, "duo">;
   background: Background;
+  artwork?: string;
   goBack: () => void;
 }) {
   const layout = layouts[mode];
@@ -23,11 +33,15 @@ export function SoloBooth({
     layout.slots.map(() => null),
   );
   const [selected, setSelected] = useState<number | null>(null);
+  const [timed, setTimed] = useState(false);
   const [poseGuide, setPoseGuide] = useState(false);
   const [frame, setFrame] = useState(frames[0].color);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const count = photos.filter(Boolean).length;
+  const targets = layout.slots.flatMap((slot, row) =>
+    photos[row] ? [] : [{ row, slot }],
+  );
 
   async function save() {
     const complete = photos.filter((photo) => photo !== null);
@@ -36,7 +50,7 @@ export function SoloBooth({
     setSaving(true);
     try {
       downloadPhoto(
-        await composeSolo(mode, complete, frame, background),
+        await composeSolo(mode, complete, frame, background, artwork),
         `photorange-${mode}.jpg`,
       );
     } catch (failure) {
@@ -66,12 +80,36 @@ export function SoloBooth({
       </p>
       <div className="booth-layout">
         <section className="panel work-panel">
-          {selected === null ? (
+          {timed ? (
+            <SequenceCapture
+              targets={targets}
+              poseGuide={poseGuide}
+              onPoseGuide={setPoseGuide}
+              onCancel={() => setTimed(false)}
+              onComplete={(replacements) => {
+                const next = [...photos];
+                targets.forEach(({ row }, index) => {
+                  next[row] = replacements[index];
+                });
+                setPhotos(next);
+                setTimed(false);
+              }}
+            />
+          ) : selected === null ? (
             <>
               <h2>Your photos</h2>
               <p className="panel-intro">
                 {count} of {layout.slots.length} added
               </p>
+              {targets.length > 0 && (
+                <button
+                  className="secondary timed-entry"
+                  type="button"
+                  onClick={() => setTimed(true)}
+                >
+                  <Timer size={18} /> Start timed shoot
+                </button>
+              )}
               <div className="shot-list">
                 {photos.map((photo, index) => (
                   <button
@@ -145,9 +183,11 @@ export function SoloBooth({
         <Preview
           mode={mode}
           background={background}
+          artwork={artwork}
+          finished={count === layout.slots.length}
           photos={photos}
           color={frame}
-          onSlot={setSelected}
+          onSlot={timed ? undefined : setSelected}
         />
       </div>
       <div className="feature-line">

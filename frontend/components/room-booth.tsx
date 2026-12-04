@@ -10,6 +10,7 @@ import {
   Lock,
   Plus,
   RotateCcw,
+  Timer,
   Upload,
 } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -26,6 +27,8 @@ import {
 } from "@/lib/room-client";
 import { Capture } from "./capture";
 import { Preview } from "./preview";
+import { SequenceCapture } from "./sequence-capture";
+import { useRoomArtwork } from "./use-room-artwork";
 
 const roomLink = () => window.location.href;
 const serverLink = () => null;
@@ -184,6 +187,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
   } | null>(null);
   const [retry, setRetry] = useState(0);
   const [poseGuide, setPoseGuide] = useState(false);
+  const [timed, setTimed] = useState(false);
   const role = status?.role;
   const ready = Boolean(
     !problem?.terminal && status?.submitted.left && status.submitted.right,
@@ -197,16 +201,35 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
   const mine = role && status?.submitted[role];
   const shotCount = status?.shotCount ?? 4;
   const sceneBackground = status?.sceneBackground ?? undefined;
+  const { artwork, artworkError } = useRoomArtwork(
+    id,
+    token,
+    status?.background === "custom" || sceneBackground === "custom",
+  );
   const rows = Array.from({ length: shotCount }, (_, index) => index);
   const shared =
     !problem?.terminal && status && token
       ? { id, token, photos: status.photos }
       : undefined;
   const ownPhotos = status?.photos[status.role] ?? [];
+  const targets = rows.flatMap((row) =>
+    ownPhotos.includes(row) || drafts[row]
+      ? []
+      : [
+          {
+            row,
+            slot: duoLayout(shotCount).slots[
+              row * 2 + (role === "right" ? 1 : 0)
+            ],
+          },
+        ],
+  );
   const activeRow =
     selection && !ownPhotos.includes(selection.row)
       ? selection.row
       : rows.find((row) => !ownPhotos.includes(row));
+  const showTimed = !mine && timed && targets.length > 0;
+  const showEditor = !mine && activeRow !== undefined && !showTimed;
 
   return (
     <main className="shell inner" id="main-content" tabIndex={-1}>
@@ -226,6 +249,11 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
           {problem && (
             <p className="error" role="alert">
               {problem.message}
+            </p>
+          )}
+          {artworkError && (
+            <p className="error" role="alert">
+              {artworkError}
             </p>
           )}
           {!status && !problem && <p role="status">Opening room…</p>}
@@ -261,8 +289,38 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
               >
                 View print preview
               </button>
-              {!mine && activeRow !== undefined && (
+              {showTimed && (
+                <SequenceCapture
+                  targets={targets}
+                  role={role}
+                  duo={targets.length === shotCount ? { id, token } : undefined}
+                  cutout={sceneBackground !== undefined}
+                  poseGuide={poseGuide}
+                  onPoseGuide={setPoseGuide}
+                  onCancel={() => setTimed(false)}
+                  onComplete={(photos) => {
+                    setDrafts((current) => ({
+                      ...current,
+                      ...Object.fromEntries(
+                        targets.map(({ row }, index) => [row, photos[index]]),
+                      ),
+                    }));
+                    setSelection(null);
+                    setTimed(false);
+                  }}
+                />
+              )}
+              {showEditor && (
                 <div className="duo-editor">
+                  {targets.length > 0 && (
+                    <button
+                      className="secondary timed-entry"
+                      type="button"
+                      onClick={() => setTimed(true)}
+                    >
+                      <Timer size={18} /> Start timed shoot
+                    </button>
+                  )}
                   {shotCount > 1 && (
                     <div
                       className="duo-shots"
@@ -323,6 +381,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                     <Capture
                       key={activeRow}
                       sceneBackground={sceneBackground}
+                      artwork={artwork}
                       slot={
                         duoLayout(shotCount).slots[
                           activeRow * 2 + (role === "right" ? 1 : 0)
@@ -403,6 +462,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
         <Preview
           mode="duo"
           background={shared ? status?.background : undefined}
+          artwork={artwork}
           sceneBackground={shared ? sceneBackground : undefined}
           role={role}
           shotCount={shotCount}

@@ -26,6 +26,7 @@ import {
   type Slot,
 } from "@/lib/layouts";
 import { boothStore } from "./store";
+import { duoReadyWindow, duoStartDelay, type DuoTiming } from "@/lib/shoot";
 
 class RoomError extends Error {
   constructor(
@@ -79,7 +80,8 @@ export async function createRoom(request: Request) {
     "local";
   if (!(await store.allow(`create:${hash(address)}`, 20, 3600)))
     throw new RoomError(429, "Too many new rooms. Try again later.");
-  const { background, sceneBackground } = await requestedBackgrounds(request);
+  const { background, sceneBackground, artwork } =
+    await requestedBackgrounds(request);
   const id = randomUUID();
   const host = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
@@ -92,14 +94,21 @@ export async function createRoom(request: Request) {
     background,
     scene_background: sceneBackground,
   });
+  if (artwork) await store.put(id, "artwork", artwork, "jpeg");
   return json({ id, hostToken: host }, 201);
 }
 
 async function requestedBackgrounds(request: Request): Promise<{
   background: Background;
   sceneBackground: Background | null;
+  artwork?: Buffer;
 }> {
+  const maxBody = Math.ceil(maxUploadBytes / 3) * 4 + 512;
+  if (Number(request.headers.get("content-length")) > maxBody)
+    throw new RoomError(413, "The artwork is too large.");
   const body = (await request.text()).trim();
+  if (body.length > maxBody)
+    throw new RoomError(413, "The artwork is too large.");
   if (!body) return { background: "plain", sceneBackground: null };
   let value: unknown;
   try {
@@ -117,7 +126,39 @@ async function requestedBackgrounds(request: Request): Promise<{
     (sceneBackground !== null && !isBackground(sceneBackground))
   )
     throw new RoomError(400, "Choose a valid background.");
-  return { background, sceneBackground };
+  const artwork =
+    background === "custom" || sceneBackground === "custom"
+      ? await cleanArtwork("artwork" in value ? value.artwork : null)
+      : undefined;
+  return { background, sceneBackground, artwork };
+}
+
+async function cleanArtwork(value: unknown) {
+  if (
+    typeof value !== "string" ||
+    !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+  )
+    throw new RoomError(400, "Upload your custom artwork first.");
+  const source = Buffer.from(
+    value.slice("data:image/jpeg;base64,".length),
+    "base64",
+  );
+  if (source.length > maxUploadBytes)
+    throw new RoomError(413, "The artwork is too large.");
+  try {
+    const image = sharp(source, { limitInputPixels: 2400 * 2400 })
+      .resize(2400, 2400, { fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#fff4fa" });
+    if ((await image.metadata()).format !== "jpeg")
+      throw new Error("Invalid artwork");
+    const normalized = await image.clone().jpeg({ quality: 88 }).toBuffer();
+    if (normalized.length <= maxUploadBytes) return normalized;
+    const smaller = await image.jpeg({ quality: 65 }).toBuffer();
+    if (smaller.length <= maxUploadBytes) return smaller;
+  } catch {
+    throw new RoomError(400, "The artwork could not be opened.");
+  }
+  throw new RoomError(413, "The artwork is too large.");
 }
 
 async function identify(request: Request, id: string) {
@@ -165,6 +206,37 @@ async function status(context: Awaited<ReturnType<typeof identify>>) {
 
 export async function getRoom(request: Request, id: string) {
   return json(await status(await identify(request, id)));
+}
+
+export async function getRoomArtwork(request: Request, id: string) {
+  const { store } = await identify(request, id);
+  const artwork = await store.photo(id, "artwork", "jpeg");
+  if (!artwork) throw new RoomError(404, "This room has no custom artwork.");
+  return new Response(new Uint8Array(artwork), {
+    headers: { ...headers, "Content-Type": "image/jpeg" },
+  });
+}
+
+export async function roomTiming(request: Request, id: string) {
+  const serverReceived = Date.now();
+  const { store, room, role } = await identify(request, id);
+  const now = Date.now();
+  if (request.method === "POST") await store.setReady(id, role, now);
+  const at = Number(new URL(request.url).searchParams.get("at"));
+  if (request.method === "DELETE" && Number.isSafeInteger(at) && at > 0)
+    await store.clearReady(id, role, at);
+  const current = request.method === "GET" ? room : await store.room(id);
+  if (!current) throw new RoomError(404, "This room link is unavailable.");
+  const left = current.left_ready_at ?? null;
+  const right = current.right_ready_at ?? null;
+  const paired =
+    left !== null && right !== null && Math.abs(left - right) < duoReadyWindow;
+  return json({
+    armedAt: role === "left" ? left : right,
+    startsAt: paired ? Math.max(left, right) + duoStartDelay : null,
+    serverNow: Date.now(),
+    serverReceived,
+  } satisfies DuoTiming);
 }
 
 const photoFormat = (background: Background | null): PhotoFormat =>
@@ -286,6 +358,15 @@ export async function roomResult(request: Request, id: string) {
   if (!submitted.left || !submitted.right)
     throw new RoomError(409, "Both sides must share every photo first.");
   const layout = duoLayout(room.shot_count);
+  const artwork =
+    room.background === "custom" || room.scene_background === "custom"
+      ? await store.photo(id, "artwork", "jpeg")
+      : null;
+  if (
+    (room.background === "custom" || room.scene_background === "custom") &&
+    !artwork
+  )
+    throw new Error("Room artwork is unavailable");
   const format = photoFormat(room.scene_background);
   const tiles = await Promise.all(
     layout.slots.map(async ({ x, y }, index) => {
@@ -302,12 +383,13 @@ export async function roomResult(request: Request, id: string) {
     layout,
     room.background,
     room.shot_count === 1 ? "#ffffff" : duoPrintColor,
+    artwork,
   );
   const backdrop = room.scene_background;
   const rowLayers =
     backdrop === null
       ? []
-      : await renderRowBackdrops(duoPanels(layout.slots), backdrop);
+      : await renderRowBackdrops(duoPanels(layout.slots), backdrop, artwork);
   const jpeg = await canvas
     .composite([...rowLayers, ...tiles])
     .jpeg({ quality: 92 })
@@ -321,11 +403,16 @@ export async function roomResult(request: Request, id: string) {
   });
 }
 
-async function renderRowBackdrops(rows: Slot[], background: Background) {
+async function renderRowBackdrops(
+  rows: Slot[],
+  background: Background,
+  artwork: Buffer | null,
+) {
   const surface = await roomCanvas(
     rows[0],
     background,
     backgrounds[background].color,
+    artwork,
   );
   const input = await surface.png().toBuffer();
   return rows.map(({ x, y }) => ({ input, left: x, top: y }));
@@ -335,7 +422,10 @@ async function roomCanvas(
   { width, height }: { width: number; height: number },
   background: Background,
   plainColor: string,
+  artwork: Buffer | null,
 ) {
+  if (background === "custom" && artwork)
+    return sharp(artwork).resize(width, height, { fit: "cover" });
   const asset = backgroundAsset(background);
   if (!asset)
     return sharp({

@@ -17,10 +17,12 @@ const examples = {
 export function SamplePrint({
   mode,
   background = "plain",
+  artwork,
   sceneBackground,
 }: {
   mode: Mode;
   background?: Background;
+  artwork?: string;
   sceneBackground?: Background;
 }) {
   const layout = layouts[mode];
@@ -38,10 +40,10 @@ export function SamplePrint({
       </div>
       <div className="sample-paper" aria-hidden="true">
         <div
-          className="sample-sheet"
+          className={`sample-sheet${background === "custom" ? " sample-full-sheet" : ""}`}
           style={{
             aspectRatio: layout.width / layout.height,
-            ...backgroundStyle(background),
+            ...backgroundStyle(background, false, artwork),
           }}
         >
           {sceneBackground !== undefined &&
@@ -51,7 +53,7 @@ export function SamplePrint({
                 className="print-backdrop"
                 style={{
                   ...slotStyle(layout, row),
-                  ...backgroundStyle(sceneBackground),
+                  ...backgroundStyle(sceneBackground, false, artwork),
                 }}
               />
             ))}

@@ -80,6 +80,7 @@ function Landing() {
   const [mode, setMode] = useState<Mode>("duo");
   const [choosing, setChoosing] = useState(false);
   const [background, setBackground] = useState<Background>("plain");
+  const [artwork, setArtwork] = useState<string>();
   const [sceneBackground, setSceneBackground] = useState<Background | null>(
     null,
   );
@@ -98,7 +99,14 @@ function Landing() {
       const response = await fetch("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ background, sceneBackground }),
+        body: JSON.stringify({
+          background,
+          sceneBackground,
+          artwork:
+            background === "custom" || sceneBackground === "custom"
+              ? artwork
+              : undefined,
+        }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
@@ -123,6 +131,7 @@ function Landing() {
         key={mode}
         mode={mode}
         background={background}
+        artwork={artwork}
         goBack={() => {
           setWorking(false);
           setChoosing(false);
@@ -135,6 +144,8 @@ function Landing() {
       <BackgroundPicker
         mode={mode}
         background={background}
+        artwork={artwork}
+        onArtwork={setArtwork}
         sceneBackground={sceneBackground}
         onSceneChange={setSceneBackground}
         onChange={setBackground}

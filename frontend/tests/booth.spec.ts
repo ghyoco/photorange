@@ -541,3 +541,203 @@ test("room API rejects bad images and links, tolerates simultaneous submissions,
     .toBuffer();
   expect(color[1]).toBeLessThan(10);
 });
+
+test("solo timed shoot keeps the live AR prop in the print and applies custom artwork", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => {
+        const image = new Image();
+        image.src = "/booth-samples/portrait-0.webp";
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d")!;
+        const drawFrame = () => context.drawImage(image, 0, 0);
+        drawFrame();
+        const stream = canvas.captureStream(18);
+        const timer = window.setInterval(drawFrame, 56);
+        stream
+          .getVideoTracks()[0]
+          .addEventListener("ended", () => clearInterval(timer));
+        return stream;
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Solo Strip/ }).click();
+  await page.getByRole("button", { name: "Choose a background" }).click();
+  await page.getByLabel("Choose custom artwork").setInputFiles({
+    name: "art.jpg",
+    mimeType: "image/jpeg",
+    buffer: await jpeg("#2c86be", 640, 640),
+  });
+  await expect(
+    page.getByRole("radio", { name: "Custom artwork" }),
+  ).toBeChecked();
+  await page.getByRole("button", { name: "Start photo booth" }).click();
+  await page.getByRole("button", { name: "Start timed shoot" }).click();
+  await page.getByRole("button", { name: "Open camera" }).click();
+  await page.getByLabel("AR filter").selectOption("hearts");
+  const overlay = page.locator(".face-overlay");
+  const pinkPixels = (canvas: HTMLCanvasElement) => {
+    const pixels = canvas
+      .getContext("2d")!
+      .getImageData(0, 0, canvas.width, canvas.height).data;
+    let matches = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if (
+        pixels[index] > 140 &&
+        pixels[index + 1] < 90 &&
+        pixels[index + 2] > 70 &&
+        pixels[index + 2] < 180
+      )
+        matches += 1;
+    }
+    return matches;
+  };
+  await expect
+    .poll(() => overlay.evaluate(pinkPixels), { timeout: 20_000 })
+    .toBeGreaterThan(100);
+  await page.getByRole("checkbox", { name: "Pose guide" }).check();
+  await page.getByRole("button", { name: "Start countdown" }).click();
+  await expect(page.getByText("3 of 3 added")).toBeVisible({ timeout: 20_000 });
+  const captured = page
+    .getByRole("button", { name: "Replace photo 1 in preview" })
+    .locator("canvas");
+  expect(await captured.evaluate(pinkPixels)).toBeGreaterThan(100);
+  const print = await downloaded(page);
+  expect(await sharp(print).metadata()).toMatchObject({
+    width: 720,
+    height: 1500,
+  });
+  const corner = await sharp(print)
+    .extract({ left: 12, top: 12, width: 1, height: 1 })
+    .raw()
+    .toBuffer();
+  expect(corner[2]).toBeGreaterThan(170);
+  expect(corner[0]).toBeLessThan(60);
+  await page.getByRole("button", { name: "Photo 2 Replace" }).click();
+  await expect(page.getByRole("heading", { name: "Photo 2" })).toBeVisible();
+});
+
+test("two Duo browsers get one countdown and four reviewable shots each", async ({
+  page,
+  browser,
+  request,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Choose a background" }).click();
+  await page.getByRole("button", { name: "Create a Duo room" }).click();
+  const invite = page.getByRole("textbox", { name: "Guest link" });
+  await expect(invite).toBeVisible();
+  const guestContext = await browser.newContext();
+  try {
+    const guest = await guestContext.newPage();
+    await guest.goto(await invite.inputValue());
+    const participants = [page, guest];
+    await Promise.all(
+      participants.map(async (side) => {
+        await side.getByRole("button", { name: "Start timed shoot" }).click();
+        await side.getByRole("button", { name: "Open camera" }).click();
+      }),
+    );
+    await page.getByRole("button", { name: "Ready together" }).click();
+    await expect(
+      page.getByText("Waiting for your friend", { exact: false }),
+    ).toBeVisible();
+    await guest.getByRole("button", { name: "Ready together" }).click();
+    await expect(guest.locator(".countdown")).toBeVisible();
+    const times = await Promise.all(
+      participants.map(async (side) => {
+        const { pathname, hash } = new URL(side.url());
+        const room = pathname.replace("/room/", "/api/rooms/");
+        const response = await request.get(`${room}/timing`, {
+          headers: authorization(hash.slice(1)),
+        });
+        return (await response.json()).startsAt as number | null;
+      }),
+    );
+    expect(times[0]).toBeGreaterThan(0);
+    expect(times[1]).toBe(times[0]);
+    await Promise.all(
+      participants.map(async (side) => {
+        await expect(
+          side.getByRole("button", { name: "Share photo 1" }),
+        ).toBeVisible({ timeout: 28_000 });
+        await expect(
+          side.getByRole("region", { name: "Print preview" }).locator("canvas"),
+        ).toHaveCount(4);
+        await side
+          .getByRole("button", { name: "Replace photo", exact: true })
+          .click();
+        await expect(
+          side.getByRole("heading", { name: "Add photo 1" }),
+        ).toBeVisible();
+      }),
+    );
+  } finally {
+    await guestContext.close();
+  }
+});
+
+test("private Duo artwork can fill the border and bridge both cutouts", async ({
+  request,
+}) => {
+  const master = await jpeg("#3768d0", 800, 800);
+  const created = await request.post("/api/rooms", {
+    data: {
+      background: "custom",
+      sceneBackground: "custom",
+      artwork: `data:image/jpeg;base64,${master.toString("base64")}`,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const { id, hostToken } = await created.json();
+  const api = `/api/rooms/${id}`;
+  const host = authorization(hostToken);
+  const { guestToken } = await (
+    await request.get(api, { headers: host })
+  ).json();
+  const guest = authorization(guestToken);
+  expect((await request.get(`${api}/artwork`)).status()).toBe(404);
+  const art = await request.get(`${api}/artwork`, { headers: guest });
+  expect(art.headers()["content-type"]).toBe("image/jpeg");
+  const tile = await sharp({
+    create: { width: 560, height: 512, channels: 4, background: "#0000" },
+  })
+    .png()
+    .toBuffer();
+  await Promise.all(
+    [host, guest].flatMap((headers) =>
+      [0, 1, 2, 3].map(async (row) => {
+        const response = await request.post(`${api}?row=${row}`, {
+          headers: { ...headers, "Content-Type": "image/png" },
+          data: tile,
+        });
+        expect(response.status()).toBe(200);
+      }),
+    ),
+  );
+  const result = await request.get(`${api}/result`, { headers: guest });
+  expect(result.status()).toBe(200);
+  const bytes = await result.body();
+  expect(await sharp(bytes).metadata()).toMatchObject({
+    width: 1328,
+    height: 2344,
+  });
+  for (const point of [
+    { left: 12, top: 12 },
+    { left: 663, top: 160 },
+    { left: 664, top: 160 },
+  ]) {
+    const pixel = await sharp(bytes)
+      .extract({ ...point, width: 1, height: 1 })
+      .raw()
+      .toBuffer();
+    expect(pixel[0]).toBeLessThan(70);
+    expect(pixel[2]).toBeGreaterThan(190);
+  }
+});

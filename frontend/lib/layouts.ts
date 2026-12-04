@@ -4,7 +4,7 @@ export type Mode = "duo" | "strip" | "grid";
 export type Role = "left" | "right";
 export type DuoShotCount = 1 | 4;
 export type RoomPhotos = Record<Role, number[]>;
-export type PhotoKey = Role | `${Role}-${number}`;
+export type PhotoKey = Role | `${Role}-${number}` | "artwork";
 export type PhotoFormat = "jpeg" | "png";
 export type Slot = { x: number; y: number; width: number; height: number };
 
@@ -117,6 +117,14 @@ export const frames = [
   { name: "Butter", color: "#fff0b9" },
   { name: "Lilac", color: "#e8d9f7" },
 ];
+
+export function videoStyle(slot: Slot) {
+  const ratio = slot.width / slot.height;
+  return {
+    aspectRatio: ratio,
+    width: `min(100%, ${330 * ratio}px, ${48 * ratio}vh)`,
+  };
+}
 
 export const maxUploadBytes = 2 * 1024 * 1024;
 

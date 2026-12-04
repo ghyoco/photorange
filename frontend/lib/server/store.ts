@@ -3,6 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createClient } from "@supabase/supabase-js";
 import type { Background } from "@/lib/backgrounds";
+import { duoReadyWindow, duoRoundWindow } from "@/lib/shoot";
 import {
   duoRoles,
   duoRows,
@@ -12,6 +13,7 @@ import {
   type PhotoKey,
   type PhotoFormat,
   type RoomPhotos,
+  type Role,
 } from "@/lib/layouts";
 
 export type Room = {
@@ -22,11 +24,15 @@ export type Room = {
   shot_count: DuoShotCount;
   background: Background;
   scene_background: Background | null;
+  left_ready_at?: number | null;
+  right_ready_at?: number | null;
 };
 
 type Store = {
   create(room: Room): Promise<void>;
   room(id: string): Promise<Room | null>;
+  setReady(id: string, role: Role, at: number): Promise<void>;
+  clearReady(id: string, role: Role, at: number): Promise<void>;
   photos(id: string): Promise<RoomPhotos>;
   put(
     id: string,
@@ -82,6 +88,11 @@ function migrateLocalRooms(db: DatabaseSync) {
     if (!columns.some(({ name }) => name === "scene_background")) {
       db.exec("ALTER TABLE rooms ADD COLUMN scene_background TEXT");
     }
+    for (const role of duoRoles) {
+      const name = `${role}_ready_at`;
+      if (!columns.some((column) => column.name === name))
+        db.exec(`ALTER TABLE rooms ADD COLUMN ${name} INTEGER`);
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -110,6 +121,33 @@ function localStore(): Store {
         (db.prepare("SELECT * FROM rooms WHERE id = ?").get(id) as
           Room | undefined) ?? null
       );
+    },
+    async setReady(id, role, at) {
+      const field = `${role}_ready_at`;
+      const partner = role === "left" ? "right_ready_at" : "left_ready_at";
+      const paired =
+        "COALESCE(ABS(left_ready_at - right_ready_at) < $window, 0)";
+      db.prepare(
+        `
+        UPDATE rooms SET
+          ${field} = CASE WHEN ${paired} OR ${field} IS NULL OR ${field} <= $expires THEN $now ELSE ${field} END,
+          ${partner} = CASE WHEN ${paired} OR ${partner} <= $expires THEN NULL ELSE ${partner} END
+        WHERE id = $id AND (NOT ${paired} OR MAX(left_ready_at, right_ready_at) <= $previousRound)
+      `,
+      ).run({
+        $id: id,
+        $now: at,
+        $window: duoReadyWindow,
+        $expires: at - duoReadyWindow,
+        $previousRound: at - duoRoundWindow,
+      });
+    },
+    async clearReady(id, role, at) {
+      const field = `${role}_ready_at`;
+      const partner = role === "left" ? "right_ready_at" : "left_ready_at";
+      db.prepare(
+        `UPDATE rooms SET ${field} = NULL WHERE id = ? AND ${field} = ? AND (${partner} IS NULL OR ABS(${partner} - ?) >= ?)`,
+      ).run(id, at, at, duoReadyWindow);
     },
     async photos(id) {
       const rows = db.prepare("SELECT side FROM photos WHERE room = ?").all(id);
@@ -176,6 +214,29 @@ function hostedStore(url: string, key: string): Store {
       if (error) throw error;
       return data as Room | null;
     },
+    async setReady(id, role, at) {
+      const { error } = await client.rpc("booth_arm", {
+        room_id: id,
+        side: role,
+        stamp: at,
+        ready_ms: duoReadyWindow,
+        round_ms: duoRoundWindow,
+      });
+      if (error) throw error;
+    },
+    async clearReady(id, role, at) {
+      const field = `${role}_ready_at`;
+      const partner = role === "left" ? "right_ready_at" : "left_ready_at";
+      const { error } = await client
+        .from("booth_rooms")
+        .update({ [field]: null })
+        .eq("id", id)
+        .eq(field, at)
+        .or(
+          `${partner}.is.null,${partner}.lte.${at - duoReadyWindow},${partner}.gte.${at + duoReadyWindow}`,
+        );
+      if (error) throw error;
+    },
     async photos(id) {
       const { data, error } = await images.list(id);
       if (error) throw error;
@@ -216,19 +277,22 @@ function hostedStore(url: string, key: string): Store {
     async cleanup(before) {
       const { data, error } = await client
         .from("booth_rooms")
-        .select("id,scene_background")
+        .select("id,background,scene_background")
         .lte("expires_at", before)
         .order("expires_at")
         .limit(500);
       if (error) throw error;
       const settled = await Promise.allSettled(
-        data.map(async ({ id, scene_background }) => {
+        data.map(async ({ id, background, scene_background }) => {
           const format = scene_background === null ? "jpeg" : "png";
-          const removed = await images.remove(
-            duoRoles.flatMap((side) =>
+          const removed = await images.remove([
+            ...duoRoles.flatMap((side) =>
               duoRows.map((row) => objectKey(id, photoKey(side, row), format)),
             ),
-          );
+            ...(background === "custom" || scene_background === "custom"
+              ? [objectKey(id, "artwork", "jpeg")]
+              : []),
+          ]);
           if (removed.error) throw removed.error;
           const deleted = await client
             .from("booth_rooms")
