@@ -24,7 +24,13 @@ import {
 } from "@/lib/layouts";
 import { roomRequest } from "@/lib/room-client";
 
-function TilePhoto({ source }: { source: HTMLCanvasElement }) {
+export function TilePhoto({
+  source,
+  decorative = false,
+}: {
+  source: HTMLCanvasElement;
+  decorative?: boolean;
+}) {
   const target = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const context = target.current?.getContext("2d");
@@ -36,7 +42,8 @@ function TilePhoto({ source }: { source: HTMLCanvasElement }) {
       ref={target}
       width={source.width}
       height={source.height}
-      aria-label="Selected photo crop"
+      aria-label={decorative ? undefined : "Selected photo crop"}
+      aria-hidden={decorative || undefined}
     />
   );
 }

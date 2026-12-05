@@ -194,15 +194,8 @@ test("themed grid fits mobile and keeps the original slot sizes in the preview a
   expect(firstTile[1]).toBeLessThan(155);
 });
 
-async function sharePhoto(page: Page, row: number, color: string) {
-  await addPhoto(page, color);
-  await page.getByRole("button", { name: `Share photo ${row}` }).click();
-  if (row === 4)
-    await expect(page.getByText("Your side is submitted")).toBeVisible();
-  else
-    await expect(
-      page.getByRole("button", { name: `Photo ${row} shared` }),
-    ).toBeDisabled();
+async function addDuoSet(page: Page, color: string) {
+  for (let row = 0; row < 4; row += 1) await addPhoto(page, color);
 }
 
 test("legacy room links still accept one portrait per side", async ({
@@ -257,6 +250,11 @@ test("shared backdrop cuts out both people and spans each pair in the JPEG", asy
   try {
     const guest = await guestContext.newPage();
     await guest.goto(await invite.inputValue());
+    const endpoint =
+      "/api" + new URL(page.url()).pathname.replace("/room/", "/rooms/");
+    const hostToken = new URL(page.url()).hash.slice(1);
+    const guestToken = new URL(guest.url()).hash.slice(1);
+    await fillCutoutRows(request, endpoint, [hostToken, guestToken]);
     for (const [index, participant] of [page, guest].entries()) {
       const delegateMessages: string[] = [];
       participant.on("console", (message) => {
@@ -292,21 +290,19 @@ test("shared backdrop cuts out both people and spans each pair in the JPEG", asy
       await expect.poll(() => delegateMessages).toContain("info");
       expect(delegateMessages).not.toContain("error");
       await participant.getByRole("button", { name: "Use photo" }).click();
-      await participant.getByRole("button", { name: "Share photo 1" }).click();
       await expect(
-        participant.getByRole("button", { name: "Photo 1 shared" }),
-      ).toBeDisabled();
+        participant.getByRole("button", { name: "Share 1 photo", exact: true }),
+      ).toBeVisible();
+      await participant
+        .getByRole("button", { name: "Share 1 photo", exact: true })
+        .click();
     }
-    const endpoint =
-      "/api" + new URL(page.url()).pathname.replace("/room/", "/rooms/");
-    const hostToken = new URL(page.url()).hash.slice(1);
-    const guestToken = new URL(guest.url()).hash.slice(1);
+    await expect(guest.getByText("Your strip is ready")).toBeVisible();
     const photo = await request.get(`${endpoint}/photos?side=left&row=0`, {
       headers: authorization(guestToken),
     });
     expect(photo.headers()["content-type"]).toBe("image/png");
     expect((await sharp(await photo.body()).metadata()).hasAlpha).toBe(true);
-    await fillCutoutRows(request, endpoint, [hostToken, guestToken]);
     const jpeg = await downloaded(page);
     await expectContinuousBackdrop(jpeg);
   } finally {
@@ -408,8 +404,11 @@ for (const guestFirst of [true, false]) {
       const [first, second] = guestFirst ? [guest, page] : [page, guest];
       const firstColor = guestFirst ? "#33e266" : "#ee3355";
       const secondColor = guestFirst ? "#ee3355" : "#33e266";
-      await addPhoto(first, firstColor);
-      const shareFirst = first.getByRole("button", { name: "Share photo 1" });
+      await addDuoSet(first, firstColor);
+      await expect(
+        second.getByText("You shared 0 of 4.", { exact: false }),
+      ).toContainText("shared 0 of 4.");
+      const shareFirst = first.getByRole("button", { name: "Share 4 photos" });
       if (!guestFirst) {
         const firstUpload = /\/api\/rooms\/[^/?]+\?row=0$/;
         await first.route(firstUpload, async (route) => {
@@ -423,9 +422,17 @@ for (const guestFirst of [true, false]) {
         await expect(
           first.getByRole("alert").getByText("Please try again."),
         ).toBeVisible();
+        await expect(
+          first.getByRole("button", { name: "Photo 2 shared" }),
+        ).toBeDisabled();
         await first.unroute(firstUpload);
+        await first
+          .getByRole("button", { name: "Share 1 photo", exact: true })
+          .click();
+      } else {
+        await shareFirst.click();
       }
-      await shareFirst.click();
+      await expect(first.getByText("Your side is submitted")).toBeVisible();
       const otherPhoto = second.getByRole("img", {
         name: guestFirst ? "Guest photo 1" : "Host photo 1",
       });
@@ -442,11 +449,9 @@ for (const guestFirst of [true, false]) {
       await expect(
         first.getByRole("img", { name: "Your photo 1" }),
       ).toBeVisible();
-      for (const row of [2, 3, 4]) await sharePhoto(first, row, firstColor);
       await expect(first.getByText("Your side is submitted")).toBeVisible();
-      for (const row of [1, 2, 3]) await sharePhoto(second, row, secondColor);
-      await addPhoto(second, secondColor);
-      await second.getByRole("button", { name: "Share photo 4" }).click();
+      await addDuoSet(second, secondColor);
+      await second.getByRole("button", { name: "Share 4 photos" }).click();
       await expect(second.getByText("Your strip is ready")).toBeVisible();
       await first.reload();
       const [hostImage, guestImage] = await Promise.all([
@@ -665,18 +670,35 @@ test("two Duo browsers get one countdown and four reviewable shots each", async 
     await Promise.all(
       participants.map(async (side) => {
         await expect(
-          side.getByRole("button", { name: "Share photo 1" }),
+          side.getByRole("button", { name: "Share 4 photos" }),
         ).toBeVisible({ timeout: 28_000 });
         await expect(
           side.getByRole("region", { name: "Print preview" }).locator("canvas"),
         ).toHaveCount(4);
         await side
-          .getByRole("button", { name: "Replace photo", exact: true })
+          .getByRole("button", { name: "Edit photo 3", exact: true })
           .click();
         await expect(
-          side.getByRole("heading", { name: "Add photo 1" }),
+          side.getByRole("heading", { name: "Edit photo 3" }),
         ).toBeVisible();
+        await side
+          .getByRole("slider", { name: "Zoom", exact: true })
+          .fill("1.5");
+        await side.getByRole("button", { name: "Use photo" }).click();
+        await side
+          .getByRole("button", { name: "Edit photo 3", exact: true })
+          .click();
+        await expect(
+          side.getByRole("slider", { name: "Zoom", exact: true }),
+        ).toHaveValue("1.5");
+        await side.getByRole("button", { name: "Close photo editor" }).click();
+        await side.getByRole("button", { name: "Share 4 photos" }).click();
       }),
+    );
+    await Promise.all(
+      participants.map((side) =>
+        expect(side.getByText("Your strip is ready")).toBeVisible(),
+      ),
     );
   } finally {
     await guestContext.close();

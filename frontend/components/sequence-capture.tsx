@@ -6,10 +6,11 @@ import { videoStyle, type Role, type Slot } from "@/lib/layouts";
 import {
   applyProp,
   captureFrame,
-  cropSurface,
   initialCrop,
   openCameraStream,
+  photoDraft,
   type CameraFrame,
+  type PhotoDraft,
 } from "@/lib/photos";
 import { poseHint } from "@/lib/poses";
 import { removePersonBackground } from "@/lib/segmentation";
@@ -36,14 +37,14 @@ async function prepareFrames(
   cutout: boolean,
   signal: AbortSignal,
 ) {
-  const photos: HTMLCanvasElement[] = [];
+  const photos: PhotoDraft[] = [];
   for (const [{ photo, prop }, { slot }] of frames.map(
     (frame, index) => [frame, targets[index]] as const,
   )) {
     signal.throwIfAborted();
     const subject = cutout ? await removePersonBackground(photo) : photo;
     photos.push(
-      cropSurface(applyProp(subject, prop), initialCrop, slot, cutout),
+      photoDraft(applyProp(subject, prop), initialCrop, slot, cutout),
     );
   }
   return photos;
@@ -65,7 +66,7 @@ export function SequenceCapture({
   cutout?: boolean;
   poseGuide: boolean;
   onPoseGuide: (enabled: boolean) => void;
-  onComplete: (photos: HTMLCanvasElement[]) => void;
+  onComplete: (photos: PhotoDraft[]) => void;
   onCancel: () => void;
 }) {
   const [camera, setCamera] = useState<CameraState>("off");

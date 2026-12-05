@@ -89,7 +89,7 @@ export function SoloBooth({
               onComplete={(replacements) => {
                 const next = [...photos];
                 targets.forEach(({ row }, index) => {
-                  next[row] = replacements[index];
+                  next[row] = replacements[index].canvas;
                 });
                 setPhotos(next);
                 setTimed(false);
@@ -169,7 +169,7 @@ export function SoloBooth({
               onSave={(photo) => {
                 setPhotos((current) =>
                   current.map((old, index) =>
-                    index === selected ? photo : old,
+                    index === selected ? photo.canvas : old,
                   ),
                 );
                 const next = photos.findIndex(

@@ -8,11 +8,12 @@ import { removePersonBackground } from "@/lib/segmentation";
 import {
   applyProp,
   captureFrame,
-  cropSurface,
   initialCrop,
   openCameraStream,
   paintCrop,
+  photoDraft,
   uploadedPhoto,
+  type PhotoDraft,
 } from "@/lib/photos";
 import { FaceFilter, useFaceFilter } from "./face-filter";
 
@@ -24,23 +25,25 @@ export function Capture({
   pose,
   sceneBackground,
   artwork,
+  initialPhoto,
 }: {
   slot: Slot;
-  onSave: (photo: HTMLCanvasElement) => void;
+  onSave: (photo: PhotoDraft) => void;
   onCancel?: () => void;
   label: string;
   sceneBackground?: Background;
   artwork?: string;
+  initialPhoto?: PhotoDraft;
   pose: {
     hint: string;
     enabled: boolean;
     onChange: (enabled: boolean) => void;
   };
 }) {
-  const [source, setSource] = useState<HTMLCanvasElement | null>(null);
+  const [source, setSource] = useState(initialPhoto?.source ?? null);
   const [camera, setCamera] = useState<"off" | "starting" | "on">("off");
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [crop, setCrop] = useState(initialCrop);
+  const [crop, setCrop] = useState(initialPhoto?.crop ?? initialCrop);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
@@ -179,7 +182,7 @@ export function Capture({
   function save() {
     if (!source) return;
     try {
-      onSave(cropSurface(source, crop, slot, sceneBackground !== undefined));
+      onSave(photoDraft(source, crop, slot, sceneBackground !== undefined));
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -258,7 +261,8 @@ export function Capture({
               <Check size={18} /> Use photo
             </button>
             <button className="secondary" onClick={reset}>
-              <RotateCcw size={16} /> Start over
+              <RotateCcw size={16} />{" "}
+              {initialPhoto ? "Replace photo" : "Start over"}
             </button>
           </div>
         </div>

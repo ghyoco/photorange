@@ -9,15 +9,14 @@ import {
   Link2,
   Lock,
   Plus,
-  RotateCcw,
   Timer,
   Upload,
 } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { backdropName } from "@/lib/backgrounds";
+import { backdropName, backgroundStyle } from "@/lib/backgrounds";
 import { duoLayout, type RoomStatus } from "@/lib/layouts";
-import { downloadPhoto, duoCrop } from "@/lib/photos";
+import { downloadPhoto, duoCrop, type PhotoDraft } from "@/lib/photos";
 import { poseHint } from "@/lib/poses";
 import { RoomEvents } from "@/lib/room-events";
 import {
@@ -27,7 +26,7 @@ import {
   roomRequest,
 } from "@/lib/room-client";
 import { Capture } from "./capture";
-import { Preview } from "./preview";
+import { Preview, TilePhoto } from "./preview";
 import { SequenceCapture } from "./sequence-capture";
 import { useRoomArtwork } from "./use-room-artwork";
 import { useRoom } from "./use-room";
@@ -123,15 +122,50 @@ export function RoomBooth({ id }: { id: string }) {
   return <RoomSession key={link} id={id} link={link} />;
 }
 
+async function sharePhotos(
+  id: string,
+  token: string,
+  photos: { row: number; photo: PhotoDraft }[],
+  cutout: boolean,
+  status: RoomStatus,
+) {
+  const results = await Promise.allSettled(
+    photos.map(async ({ row, photo }) =>
+      fetchStatus(id, token, {
+        row,
+        body: await duoCrop(photo.canvas, cutout),
+        signal: AbortSignal.timeout(40_000),
+      }),
+    ),
+  );
+  const next = results.reduce(
+    (current, result) =>
+      result.status === "fulfilled"
+        ? mergeStatus(current, result.value)
+        : current,
+    status,
+  );
+  const failure = results.findIndex(
+    (result, index) =>
+      result.status === "rejected" &&
+      !next.photos[status.role].includes(photos[index].row),
+  );
+  const result = results[failure];
+  const error =
+    result?.status === "rejected"
+      ? `Photo ${photos[failure].row + 1}: ${result.reason instanceof RequestError ? result.reason.message : "Upload could not be confirmed. Try again."}`
+      : "";
+  return { next, error };
+}
+
 function RoomSession({ id, link }: { id: string; link: string | null }) {
   const token = link === null ? null : new URL(link).hash.slice(1);
   const [events] = useState(() => new RoomEvents());
   const { status, setStatus, problem } = useRoom(id, token, events);
-  const [drafts, setDrafts] = useState<Record<number, HTMLCanvasElement>>({});
-  const [selection, setSelection] = useState<{
-    row: number;
-    editing: boolean;
-  } | null>(null);
+  const [drafts, setDrafts] = useState<Partial<Record<number, PhotoDraft>>>({});
+  const [selection, setSelection] = useState<number | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState("");
   const [retry, setRetry] = useState(0);
   const [poseGuide, setPoseGuide] = useState(false);
   const [timed, setTimed] = useState(false);
@@ -159,8 +193,9 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
       ? { id, token, photos: status.photos }
       : undefined;
   const ownPhotos = status?.photos[status.role] ?? [];
-  const targets = rows.flatMap((row) =>
-    ownPhotos.includes(row) || drafts[row]
+  const remaining = rows.filter((row) => !ownPhotos.includes(row));
+  const targets = remaining.flatMap((row) =>
+    drafts[row]
       ? []
       : [
           {
@@ -172,11 +207,41 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
         ],
   );
   const activeRow =
-    selection && !ownPhotos.includes(selection.row)
-      ? selection.row
-      : rows.find((row) => !ownPhotos.includes(row));
+    selection !== null && remaining.includes(selection)
+      ? selection
+      : targets[0]?.row;
   const showTimed = !mine && timed && targets.length > 0;
-  const showEditor = !mine && activeRow !== undefined && !showTimed;
+
+  async function share() {
+    if (!status || !token || sharing || activeRow !== undefined) return;
+    const photos = remaining.flatMap((row) => {
+      const photo = drafts[row];
+      return photo ? [{ row, photo }] : [];
+    });
+    if (!photos.length || photos.length !== remaining.length) return;
+    setShareError("");
+    setSharing(true);
+    try {
+      const { next, error } = await sharePhotos(
+        id,
+        token,
+        photos,
+        sceneBackground !== undefined,
+        status,
+      );
+      setStatus((previous) => mergeStatus(previous, next));
+      setDrafts((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(
+            ([row]) => !next.photos[next.role].includes(Number(row)),
+          ),
+        ),
+      );
+      setShareError(error);
+    } finally {
+      setSharing(false);
+    }
+  }
 
   return (
     <main className="shell inner" id="main-content" tabIndex={-1}>
@@ -261,7 +326,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                   }}
                 />
               )}
-              {showEditor && (
+              {!mine && !showTimed && (
                 <div className="duo-editor">
                   {targets.length > 0 && (
                     <button
@@ -272,7 +337,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                       <Timer size={18} /> Start timed shoot
                     </button>
                   )}
-                  {shotCount > 1 && (
+                  {(shotCount > 1 || drafts[0]) && (
                     <div
                       className="duo-shots"
                       role="group"
@@ -280,24 +345,39 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                     >
                       {rows.map((row) => {
                         const saved = ownPhotos.includes(row);
+                        const draft = drafts[row];
                         return (
                           <button
                             key={row}
                             type="button"
                             className="secondary"
-                            disabled={saved}
+                            disabled={saved || sharing}
                             aria-pressed={activeRow === row}
-                            onClick={() =>
-                              setSelection({ row, editing: !drafts[row] })
-                            }
+                            onClick={() => setSelection(row)}
                           >
                             {saved ? (
                               <Check size={15} aria-hidden="true" />
+                            ) : draft ? (
+                              <span
+                                className="duo-thumbnail"
+                                style={
+                                  sceneBackground === undefined
+                                    ? undefined
+                                    : backgroundStyle(
+                                        sceneBackground,
+                                        false,
+                                        artwork,
+                                      )
+                                }
+                              >
+                                <TilePhoto source={draft.canvas} decorative />
+                              </span>
                             ) : (
                               <Plus size={15} aria-hidden="true" />
                             )}
                             <span>
-                              Photo {row + 1}
+                              {draft && !saved ? "Edit photo" : "Photo"}{" "}
+                              {row + 1}
                               {saved && (
                                 <span className="visually-hidden"> shared</span>
                               )}
@@ -307,30 +387,10 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                       })}
                     </div>
                   )}
-                  {drafts[activeRow] &&
-                  !(selection?.row === activeRow && selection.editing) ? (
-                    <ShareDraft
-                      key={activeRow}
-                      id={id}
-                      token={token}
-                      row={activeRow}
-                      photo={drafts[activeRow]}
-                      cutout={sceneBackground !== undefined}
-                      onShared={(next) => {
-                        setStatus((previous) => mergeStatus(previous, next));
-                        setDrafts((previous) => {
-                          const remaining = { ...previous };
-                          delete remaining[activeRow];
-                          return remaining;
-                        });
-                      }}
-                      onReplace={() =>
-                        setSelection({ row: activeRow, editing: true })
-                      }
-                    />
-                  ) : (
+                  {activeRow !== undefined ? (
                     <Capture
                       key={activeRow}
+                      initialPhoto={drafts[activeRow]}
                       sceneBackground={sceneBackground}
                       artwork={artwork}
                       slot={
@@ -338,7 +398,12 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                           activeRow * 2 + (role === "right" ? 1 : 0)
                         ]
                       }
-                      label={`Add photo ${activeRow + 1}`}
+                      label={`${drafts[activeRow] ? "Edit" : "Add"} photo ${activeRow + 1}`}
+                      onCancel={
+                        selection === null
+                          ? undefined
+                          : () => setSelection(null)
+                      }
                       pose={{
                         hint: poseHint(activeRow, role),
                         enabled: poseGuide,
@@ -349,9 +414,36 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                           ...previous,
                           [activeRow]: photo,
                         }));
-                        setSelection({ row: activeRow, editing: false });
+                        setSelection(null);
                       }}
                     />
+                  ) : (
+                    <div className="submission">
+                      <h2>
+                        Review your {shotCount === 1 ? "photo" : "photos"}
+                      </h2>
+                      <p>
+                        Your partner can see these photos after you share them.
+                        Shared photos are locked.
+                      </p>
+                      <button
+                        className="primary enter-button"
+                        type="button"
+                        disabled={sharing}
+                        onClick={share}
+                      >
+                        <Upload size={18} />{" "}
+                        {shotCount === 1
+                          ? "Share photo"
+                          : `Share ${remaining.length} ${remaining.length === 1 ? "photo" : "photos"}`}
+                      </button>
+                      {sharing && <p role="status">Sharing your photos…</p>}
+                      {shareError && (
+                        <p className="error" role="alert">
+                          {shareError}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -422,84 +514,12 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
             !shared
               ? [null, null]
               : role === "right"
-                ? [null, drafts[row] ?? null]
-                : [drafts[row] ?? null, null],
+                ? [null, drafts[row]?.canvas ?? null]
+                : [drafts[row]?.canvas ?? null, null],
           )}
           result={portrait?.url}
         />
       </div>
     </main>
-  );
-}
-
-function ShareDraft({
-  id,
-  token,
-  row,
-  photo,
-  cutout,
-  onShared,
-  onReplace,
-}: {
-  id: string;
-  token: string;
-  row: number;
-  photo: HTMLCanvasElement;
-  cutout: boolean;
-  onShared: (status: RoomStatus) => void;
-  onReplace: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function share() {
-    setBusy(true);
-    setError("");
-    try {
-      onShared(
-        await fetchStatus(id, token, {
-          row,
-          body: await duoCrop(photo, cutout),
-          signal: AbortSignal.timeout(40000),
-        }),
-      );
-    } catch (failure) {
-      setError(
-        failure instanceof RequestError
-          ? failure.message
-          : "Couldn’t confirm the upload. Try sharing this photo again.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="submission">
-      <h2>Share photo {row + 1}</h2>
-      <p>
-        The other person will see this photo as soon as you share it. A shared
-        photo is locked in.
-      </p>
-      <button
-        className="primary enter-button"
-        type="button"
-        disabled={busy}
-        onClick={share}
-      >
-        <Upload size={18} /> {busy ? "Sharing…" : `Share photo ${row + 1}`}
-      </button>
-      <button
-        className="secondary enter-button"
-        type="button"
-        disabled={busy}
-        onClick={onReplace}
-      >
-        <RotateCcw size={16} /> Replace photo
-      </button>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </div>
   );
 }

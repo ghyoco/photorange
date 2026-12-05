@@ -1,6 +1,6 @@
 # Photorange
 
-Take three photos for a solo strip or four for a solo grid. In Split Duo, share four photos each from separate devices. Each shared photo appears in both previews, and both people can download the four-row JPEG once all eight photos are in.
+Take three photos for a solo strip or four for a solo grid. In Split Duo, each person can crop or replace any of their four photos before sharing the set with one button. Shared photos appear in both previews, and both people can download the four-row JPEG once all eight photos are in.
 
 After picking a layout, choose a theme or upload your own JPEG, PNG, or WebP artwork. Use a 2400 × 2400 px master with details near the center. Photorange fills the print with a centered crop, so the same artwork also works as the wide backdrop behind each Duo pair. Split Duo uses the host’s choices for both links and both downloads.
 

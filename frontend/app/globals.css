@@ -882,6 +882,18 @@
     opacity: 1;
     background: var(--stage);
   }
+  .duo-thumbnail {
+    flex: none;
+    inline-size: 30px;
+    overflow: hidden;
+    border-radius: 4px;
+    background-size: cover;
+  }
+  .duo-thumbnail canvas {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+  }
   .visually-hidden {
     position: absolute;
     width: 1px;

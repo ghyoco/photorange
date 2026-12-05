@@ -2,6 +2,11 @@ import { layouts, maxUploadBytes, type Mode, type Slot } from "./layouts";
 import { backgroundAsset, type Background } from "./backgrounds";
 
 export type Crop = { zoom: number; x: number; y: number };
+export type PhotoDraft = {
+  source: HTMLCanvasElement;
+  crop: Crop;
+  canvas: HTMLCanvasElement;
+};
 export const initialCrop: Crop = { zoom: 1, x: 0, y: 0 };
 
 function surface(width: number, height: number) {
@@ -243,6 +248,15 @@ export function cropSurface(
   const canvas = surface(slot.width, slot.height);
   paintCrop(canvas, source, crop, transparent);
   return canvas;
+}
+
+export function photoDraft(
+  source: HTMLCanvasElement,
+  crop: Crop,
+  slot: Slot,
+  transparent: boolean,
+): PhotoDraft {
+  return { source, crop, canvas: cropSurface(source, crop, slot, transparent) };
 }
 
 export function downloadPhoto(blob: Blob, filename: string) {
