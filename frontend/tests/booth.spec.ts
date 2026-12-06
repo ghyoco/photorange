@@ -150,14 +150,27 @@ test("themed grid fits mobile and keeps the original slot sizes in the preview a
   await page.goto("/");
   await page.getByRole("button", { name: /Solo Grid/ }).click();
   await page.getByRole("button", { name: "Choose a background" }).click();
+  await expect(
+    page
+      .getByRole("group", { name: "Print background" })
+      .locator(".background-name"),
+  ).toHaveText([
+    "Plain",
+    "Nordic Storybook",
+    "Coquette Postcard",
+    "Y2K Chrome Pop",
+    "Retro Analog Film",
+    "Botanical Herbarium",
+    "Birthday Riso Party",
+  ]);
   const slots = page.locator(".sample-photo");
   const before = await slots.evaluateAll((images) =>
     images.map((image) => image.getAttribute("style")),
   );
-  await page.getByRole("radio", { name: "Halloween" }).check();
+  await page.getByRole("radio", { name: "Botanical Herbarium" }).check();
   await expect(page.locator(".sample-sheet")).toHaveCSS(
     "background-image",
-    /halloween\.webp/,
+    /botanical-herbarium\.webp/,
   );
   await expect(page.locator(".sample-sheet")).toHaveCSS(
     "border-bottom-width",
@@ -185,7 +198,7 @@ test("themed grid fits mobile and keeps the original slot sizes in the preview a
   const bytes = await downloaded(page);
   const data = await sharp(bytes).metadata();
   expect([data.width, data.height]).toEqual([1200, 1200]);
-  await expectPrintBackground(bytes, "halloween", 1200, 1200);
+  await expectPrintBackground(bytes, "botanical-herbarium", 1200, 1200);
   const firstTile = await sharp(bytes)
     .extract({ left: 52, top: 52, width: 1, height: 1 })
     .raw()
@@ -241,7 +254,9 @@ test("shared backdrop cuts out both people and spans each pair in the JPEG", asy
     page.getByRole("radio", { name: "Keep original backgrounds" }),
   ).toBeChecked();
   await page.getByRole("radio", { name: "Use a shared backdrop" }).check();
-  await page.getByLabel("Backdrop", { exact: true }).selectOption("christmas");
+  await page
+    .getByLabel("Backdrop", { exact: true })
+    .selectOption("christmas-nordic-storybook");
   await expect(page.locator(".sample-sheet .print-backdrop")).toHaveCount(4);
   await page.getByRole("button", { name: "Create a Duo room" }).click();
   const invite = page.getByRole("textbox", { name: "Guest link" });
@@ -267,10 +282,13 @@ test("shared backdrop cuts out both people and spans each pair in the JPEG", asy
         }
       });
       await expect(
-        participant.getByText("Christmas backdrop", { exact: true }),
+        participant.getByText("Nordic Storybook backdrop", { exact: true }),
       ).toBeVisible();
       const layer = participant.locator(".sheet .print-backdrop").first();
-      await expect(layer).toHaveCSS("background-image", /christmas\.webp/);
+      await expect(layer).toHaveCSS(
+        "background-image",
+        /christmas-nordic-storybook\.webp/,
+      );
       await participant
         .locator('input[type="file"]')
         .setInputFiles(
@@ -335,7 +353,9 @@ async function fillCutoutRows(
 }
 
 async function expectContinuousBackdrop(jpeg: Buffer) {
-  const wallpaper = await sharp("public/booth-backgrounds/christmas.webp")
+  const wallpaper = await sharp(
+    "public/booth-backgrounds/christmas-nordic-storybook.webp",
+  )
     .resize(1120, 512, { fit: "cover" })
     .toBuffer();
   for (const left of [328, 550, 558, 560, 870]) {
@@ -359,7 +379,7 @@ for (const guestFirst of [true, false]) {
     await page.goto("/");
     await page.getByRole("button", { name: "Choose a background" }).click();
     if (!guestFirst)
-      await page.getByRole("radio", { name: "Christmas" }).check();
+      await page.getByRole("radio", { name: "Nordic Storybook" }).check();
     await page.getByRole("button", { name: "Create a Duo room" }).click();
     const invite = page.getByRole("textbox", { name: "Guest link" });
     await expect(invite).toBeVisible();
@@ -370,11 +390,11 @@ for (const guestFirst of [true, false]) {
       if (!guestFirst) {
         await expect(page.locator(".sheet")).toHaveCSS(
           "background-image",
-          /christmas\.webp/,
+          /christmas-nordic-storybook\.webp/,
         );
         await expect(guest.locator(".sheet")).toHaveCSS(
           "background-image",
-          /christmas\.webp/,
+          /christmas-nordic-storybook\.webp/,
         );
         const hostGuide = page.getByRole("checkbox", { name: "Pose guide" });
         await hostGuide.check();
@@ -464,12 +484,18 @@ for (const guestFirst of [true, false]) {
       const data = await sharp(hostImage).metadata();
       expect([data.width, data.height]).toEqual([1328, 2344]);
       if (!guestFirst) {
-        await expectPrintBackground(hostImage, "christmas", 1328, 2344, [
-          { left: 72, top: 336 },
-          { left: 1256, top: 336 },
-          { left: 180, top: 48 },
-          { left: 180, top: 2264 },
-        ]);
+        await expectPrintBackground(
+          hostImage,
+          "christmas-nordic-storybook",
+          1328,
+          2344,
+          [
+            { left: 72, top: 336 },
+            { left: 1256, top: 336 },
+            { left: 180, top: 48 },
+            { left: 180, top: 2264 },
+          ],
+        );
       }
       for (const top of [336, 864, 1392, 1920]) {
         const left = await sharp(hostImage)

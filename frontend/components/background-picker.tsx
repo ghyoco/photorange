@@ -13,15 +13,12 @@ import {
   backdropName,
   backgroundStyle,
   isBackground,
+  selectableBackgrounds,
   type Background,
 } from "@/lib/backgrounds";
 import { layouts, type Mode } from "@/lib/layouts";
 import { readArtwork } from "@/lib/photos";
 import { SamplePrint } from "./sample-print";
-
-const themes = (Object.keys(backgrounds) as Background[]).filter(
-  (id) => id !== "custom",
-);
 
 export function BackgroundPicker({
   mode,
@@ -52,7 +49,9 @@ export function BackgroundPicker({
   const fileInput = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
   const [artworkError, setArtworkError] = useState("");
-  const options = artwork ? [...themes, "custom" as const] : themes;
+  const options = artwork
+    ? [...selectableBackgrounds, "custom" as const]
+    : selectableBackgrounds;
   useEffect(() => {
     heading.current?.focus();
   }, []);
