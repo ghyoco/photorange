@@ -1,4 +1,4 @@
-import { stageHeight, stageWidth } from "./live-renderer";
+import { duoPrintColor, liveStripLayout } from "./layouts";
 
 const maxPrintSize = 12 * 1024 * 1024;
 const chunkSize = 16 * 1024;
@@ -15,11 +15,11 @@ const sharingShutter: Shutter = { ...idleShutter, sharing: true };
 
 function printCanvas() {
   const canvas = document.createElement("canvas");
-  canvas.width = stageWidth + 48;
-  canvas.height = 4 * stageHeight + 96;
+  canvas.width = liveStripLayout.width;
+  canvas.height = liveStripLayout.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not open the photo strip.");
-  ctx.fillStyle = "#fff4fa";
+  ctx.fillStyle = duoPrintColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   return ctx;
 }
@@ -200,7 +200,8 @@ export function livePrint(
       return sharing(time) ? sharingShutter : last;
     const elapsed = time - started;
     if (shot < marks.length && elapsed >= marks[shot]) {
-      print?.drawImage(canvas, 24, 24 + shot * (stageHeight + 16));
+      const { x, y } = liveStripLayout.slots[shot];
+      print?.drawImage(canvas, x, y);
       shot += 1;
       return (last = { countdown: 0, shot, flash: true });
     }

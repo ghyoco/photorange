@@ -19,6 +19,25 @@ export const duoRoles = ["left", "right"] as const;
 export const duoRows = [0, 1, 2, 3] as const;
 export const duoPrintColor = "#fff4fa";
 
+export const liveStage = { width: 960, height: 540 };
+const liveStripBorder = 24;
+const liveStripGap = 16;
+export const liveStripLayout = {
+  width: liveStage.width + 2 * liveStripBorder,
+  height:
+    duoRows.length * liveStage.height +
+    (duoRows.length - 1) * liveStripGap +
+    2 * liveStripBorder,
+  slots: duoRows.map((row) =>
+    slot(
+      liveStripBorder,
+      liveStripBorder + row * (liveStage.height + liveStripGap),
+      liveStage.width,
+      liveStage.height,
+    ),
+  ),
+};
+
 const duoPhoto = { width: 560, height: 512 };
 const duoBorder = { side: 104, top: 80, bottom: 168 };
 const duoRowGap = 16;

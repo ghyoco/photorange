@@ -12,7 +12,13 @@ import {
   Timer,
   Upload,
 } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { backdropName, backgroundStyle } from "@/lib/backgrounds";
@@ -27,7 +33,7 @@ import {
   roomRequest,
 } from "@/lib/room-client";
 import { Capture } from "./capture";
-import { Preview, TilePhoto } from "./preview";
+import { LivePrintPreview, Preview, TilePhoto } from "./preview";
 import { SequenceCapture } from "./sequence-capture";
 import { useRoomArtwork } from "./use-room-artwork";
 import { useRoom } from "./use-room";
@@ -44,6 +50,24 @@ const LiveBooth = dynamic(
 function subscribeLink(read: () => void) {
   window.addEventListener("hashchange", read);
   return () => window.removeEventListener("hashchange", read);
+}
+
+function useLivePrint() {
+  const [print, setPrint] = useState<{ blob: Blob; url: string }>();
+  const previousUrl = useRef<string | undefined>(undefined);
+  const onPrint = useCallback((blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    if (previousUrl.current) URL.revokeObjectURL(previousUrl.current);
+    previousUrl.current = url;
+    setPrint({ blob, url });
+  }, []);
+  useEffect(
+    () => () => {
+      if (previousUrl.current) URL.revokeObjectURL(previousUrl.current);
+    },
+    [],
+  );
+  return { print, onPrint };
 }
 
 function usePortrait(id: string, token: string, ready: boolean, retry: number) {
@@ -177,6 +201,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
   const [poseGuide, setPoseGuide] = useState(false);
   const [timed, setTimed] = useState(false);
   const [live, setLive] = useState(false);
+  const { print: livePrint, onPrint } = useLivePrint();
   const role = status?.role;
   const ready = Boolean(
     !problem?.terminal && status?.submitted.left && status.submitted.right,
@@ -307,7 +332,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                   document.getElementById("duo-print-preview")?.focus()
                 }
               >
-                View print preview
+                {live ? "View live strip preview" : "View print preview"}
               </button>
               {live ? (
                 <LiveBooth
@@ -316,6 +341,8 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                   role={status.role}
                   background={sceneBackground ?? status.background}
                   artwork={artwork}
+                  print={livePrint?.blob}
+                  onPrint={onPrint}
                   onLeave={() => setLive(false)}
                 />
               ) : (
@@ -534,23 +561,27 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
             </>
           )}
         </section>
-        <Preview
-          mode="duo"
-          background={shared ? status?.background : undefined}
-          artwork={artwork}
-          sceneBackground={shared ? sceneBackground : undefined}
-          role={role}
-          shotCount={shotCount}
-          shared={shared}
-          photos={rows.flatMap((row) =>
-            !shared
-              ? [null, null]
-              : role === "right"
-                ? [null, drafts[row]?.canvas ?? null]
-                : [drafts[row]?.canvas ?? null, null],
-          )}
-          result={portrait?.url}
-        />
+        {live && shared ? (
+          <LivePrintPreview result={livePrint?.url} />
+        ) : (
+          <Preview
+            mode="duo"
+            background={shared ? status?.background : undefined}
+            artwork={artwork}
+            sceneBackground={shared ? sceneBackground : undefined}
+            role={role}
+            shotCount={shotCount}
+            shared={shared}
+            photos={rows.flatMap((row) =>
+              !shared
+                ? [null, null]
+                : role === "right"
+                  ? [null, drafts[row]?.canvas ?? null]
+                  : [drafts[row]?.canvas ?? null, null],
+            )}
+            result={portrait?.url}
+          />
+        )}
       </div>
     </main>
   );

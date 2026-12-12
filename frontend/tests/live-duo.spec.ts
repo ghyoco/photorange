@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import {
@@ -51,6 +52,24 @@ async function liveDownload(page: Page) {
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download live strip" }).click();
   return readFile(await (await download).path());
+}
+
+async function livePreviewDigest(page: Page) {
+  const image = page.getByRole("img", {
+    name: "Four photos from your Live Duo shoot",
+  });
+  await expect(image).toBeVisible();
+  return image.evaluate(async (node: HTMLImageElement) => {
+    await node.decode();
+    const response = await fetch(node.currentSrc);
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      await response.arrayBuffer(),
+    );
+    return Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+  });
 }
 
 async function usePortraitCamera(page: Page, index: number) {
@@ -107,7 +126,7 @@ async function expectBothCutouts(strip: Buffer) {
   }
 }
 
-test("two room roles join Live Duo and download the same four-shot PNG", async ({
+test("both Live Duo participants preview and download the same four-shot PNG", async ({
   page,
   browser,
   request,
@@ -141,6 +160,19 @@ test("two room roles join Live Duo and download the same four-shot PNG", async (
       timeout: 60_000,
     });
     await expect(guest.getByText("Both cameras connected.")).toBeVisible();
+    for (const participant of [page, guest]) {
+      await expect(
+        participant.getByLabel("Shared camera preview"),
+      ).toBeVisible();
+      await expect(
+        participant.getByRole("region", { name: "Live strip preview" }),
+      ).toContainText(
+        "Your four shared photos will appear here after the shoot.",
+      );
+      await expect(
+        participant.getByRole("region", { name: "Print preview", exact: true }),
+      ).toHaveCount(0);
+    }
     expect(
       await guest.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
@@ -152,17 +184,31 @@ test("two room roles join Live Duo and download the same four-shot PNG", async (
     await expect(
       guest.getByRole("button", { name: "Download live strip" }),
     ).toBeVisible({ timeout: 75_000 });
-    const [hostStrip, guestStrip] = await Promise.all([
-      liveDownload(page),
-      liveDownload(guest),
-    ]);
+    await guest
+      .getByRole("button", { name: "View live strip preview" })
+      .click();
+    await expect(
+      guest.getByRole("region", { name: "Live strip preview" }),
+    ).toBeFocused();
+    const [hostPreview, guestPreview, hostStrip, guestStrip] =
+      await Promise.all([
+        livePreviewDigest(page),
+        livePreviewDigest(guest),
+        liveDownload(page),
+        liveDownload(guest),
+      ]);
     expect(hostStrip.equals(guestStrip)).toBe(true);
+    const stripDigest = createHash("sha256").update(hostStrip).digest("hex");
+    expect([hostPreview, guestPreview]).toEqual([stripDigest, stripDigest]);
     const { format, width, height } = await sharp(guestStrip).metadata();
     expect([format, width, height]).toEqual(["png", 1008, 2256]);
     await expectBothCutouts(guestStrip);
     await guest.getByRole("button", { name: "Leave live stage" }).click();
     await expect(
       guest.getByRole("button", { name: "Join Live Duo" }),
+    ).toBeVisible();
+    await expect(
+      guest.getByRole("region", { name: "Print preview", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Leave live stage" }).click();
     await expect(

@@ -4,17 +4,26 @@ import { useEffect, useRef, useState } from "react";
 import type { Background } from "@/lib/backgrounds";
 import type { LiveRoom } from "@/lib/live-peer";
 import { idleShutter } from "@/lib/live-print";
-import { stageHeight, stageWidth } from "@/lib/live-renderer";
+import { liveStage } from "@/lib/layouts";
 import { startLive } from "@/lib/live-session";
 import { downloadPhoto } from "@/lib/photos";
 
 type Props = LiveRoom & {
   background: Background;
   artwork?: string;
+  print?: Blob;
+  onPrint: (blob: Blob) => void;
   onLeave: () => void;
 };
 
-function useLiveStage({ id, token, role, background, artwork }: Props) {
+function useLiveStage({
+  id,
+  token,
+  role,
+  background,
+  artwork,
+  onPrint,
+}: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const shutterButton = useRef<() => void>(() => undefined);
   const [connection, setConnection] = useState<
@@ -22,7 +31,6 @@ function useLiveStage({ id, token, role, background, artwork }: Props) {
   >("starting");
   const [error, setError] = useState("");
   const [shutter, setShutter] = useState(idleShutter);
-  const [print, setPrint] = useState<Blob | null>(null);
   useEffect(() => {
     if (!canvas.current) return;
     const controller = new AbortController();
@@ -34,17 +42,17 @@ function useLiveStage({ id, token, role, background, artwork }: Props) {
       controller,
       onState: setConnection,
       onShutter: setShutter,
-      onPrint: setPrint,
+      onPrint,
       onError: setError,
     });
     return () => controller.abort();
-  }, [id, token, role, background, artwork]);
-  return { canvas, shutterButton, connection, shutter, print, error };
+  }, [id, token, role, background, artwork, onPrint]);
+  return { canvas, shutterButton, connection, shutter, error };
 }
 
 export function LiveBooth(props: Props) {
-  const { role, onLeave } = props;
-  const { canvas, shutterButton, connection, shutter, print, error } =
+  const { role, print, onLeave } = props;
+  const { canvas, shutterButton, connection, shutter, error } =
     useLiveStage(props);
   const shooting = shutter.countdown > 0 || shutter.shot > 0 || shutter.sharing;
   const host = role === "left";
@@ -53,8 +61,8 @@ export function LiveBooth(props: Props) {
       <div className="live-stage">
         <canvas
           ref={canvas}
-          width={stageWidth}
-          height={stageHeight}
+          width={liveStage.width}
+          height={liveStage.height}
           aria-label="Shared camera preview"
         />
         {shutter.flash && <div className="live-flash" aria-hidden="true" />}

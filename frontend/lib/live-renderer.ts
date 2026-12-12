@@ -1,4 +1,5 @@
 import { backgrounds, backgroundAsset, type Background } from "./backgrounds";
+import { liveStage } from "./layouts";
 import {
   contact,
   emptyMotion,
@@ -12,8 +13,7 @@ import {
   type Point,
 } from "./live-motion";
 
-export const stageWidth = 960;
-export const stageHeight = 540;
+const { width: stageWidth, height: stageHeight } = liveStage;
 
 const vertex = `#version 300 es
 out vec2 stage;

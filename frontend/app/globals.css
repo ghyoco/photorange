@@ -1330,6 +1330,16 @@
     gap: 0.5rem;
   }
 
+  .frame-live {
+    padding: 0;
+  }
+
+  .live-strip-image {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .live-flash {
       display: none;

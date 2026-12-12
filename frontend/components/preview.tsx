@@ -15,6 +15,7 @@ import {
   duoPrintColor,
   duoRoles,
   layouts,
+  liveStripLayout,
   slotStyle,
   type DuoShotCount,
   type Mode,
@@ -23,6 +24,55 @@ import {
   type Slot,
 } from "@/lib/layouts";
 import { roomRequest } from "@/lib/room-client";
+
+export function LivePrintPreview({ result }: { result?: string }) {
+  const { width, height, slots } = liveStripLayout;
+  return (
+    <section
+      className="stage"
+      id="duo-print-preview"
+      aria-label="Live strip preview"
+      tabIndex={-1}
+    >
+      <div className="stage-label">Live strip preview</div>
+      <div className="photo-frame frame-live">
+        <div
+          className="sheet"
+          style={{
+            aspectRatio: width / height,
+            backgroundColor: duoPrintColor,
+          }}
+        >
+          {result ? (
+            <Image
+              className="live-strip-image print-finished"
+              src={result}
+              width={width}
+              height={height}
+              alt="Four photos from your Live Duo shoot"
+              loading="eager"
+              unoptimized
+            />
+          ) : (
+            slots.map((slot) => (
+              <div
+                key={slot.y}
+                className="photo-slot"
+                style={slotStyle(liveStripLayout, slot)}
+                aria-hidden="true"
+              />
+            ))
+          )}
+        </div>
+      </div>
+      {!result && (
+        <p className="panel-note">
+          Your four shared photos will appear here after the shoot.
+        </p>
+      )}
+    </section>
+  );
+}
 
 export function TilePhoto({
   source,
