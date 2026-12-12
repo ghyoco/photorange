@@ -1282,3 +1282,57 @@
     }
   }
 }
+@layer app {
+  .live-booth {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .live-stage {
+    position: relative;
+    overflow: hidden;
+    border-radius: 0.6rem;
+    background: #241821;
+  }
+
+  .live-stage canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .live-countdown {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    width: 1.5em;
+    height: 1.5em;
+    place-items: center;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    color: #fff;
+    background: #241821;
+    font-size: clamp(2.5rem, 8vw, 5rem);
+    font-weight: 800;
+  }
+
+  .live-flash {
+    position: absolute;
+    inset: 0;
+    background: #fff9;
+    pointer-events: none;
+  }
+
+  .live-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .live-flash {
+      display: none;
+    }
+  }
+}

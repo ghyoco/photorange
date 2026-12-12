@@ -1,5 +1,6 @@
 import {
   createHash,
+  createHmac,
   randomBytes,
   randomUUID,
   timingSafeEqual,
@@ -28,6 +29,7 @@ import {
   type Slot,
 } from "@/lib/layouts";
 import { boothStore } from "./store";
+import { validSignal } from "@/lib/live-signal";
 import { realtimeConfig, roomEventAccess } from "./realtime";
 import { duoReadyWindow, duoStartDelay, type DuoTiming } from "@/lib/shoot";
 
@@ -209,6 +211,53 @@ async function status(context: Awaited<ReturnType<typeof identify>>) {
 
 export async function getRoom(request: Request, id: string) {
   return json(await status(await identify(request, id)));
+}
+
+function iceServers(room: string) {
+  const stun = { urls: "stun:stun.l.google.com:19302" };
+  const urls = process.env.PHOTO_TURN_URLS?.split(",")
+    .map((url) => url.trim())
+    .filter(Boolean);
+  const secret = process.env.PHOTO_TURN_SECRET;
+  if (!urls?.length || !secret) return [stun];
+  const username = `${Math.floor(Date.now() / 1000) + 3600}:${room}`;
+  return [
+    stun,
+    {
+      urls,
+      username,
+      credential: createHmac("sha1", secret).update(username).digest("base64"),
+    },
+  ];
+}
+
+export async function liveRoomSignal(request: Request, id: string) {
+  const { store, role } = await identify(request, id);
+  if (!(await store.allow(`live:${id}:${role}`, 160, 60)))
+    throw new RoomError(
+      429,
+      "Too many live connection attempts. Try again shortly.",
+    );
+  if (request.method === "GET") {
+    return json({
+      peer: await store.liveSignal(id, role === "left" ? "right" : "left"),
+    });
+  }
+  if (Number(request.headers.get("content-length")) > 32_000)
+    throw new RoomError(413, "Live connection message is too large.");
+  const body = await request.text();
+  const signal: unknown =
+    body.length <= 32_000
+      ? await new Response(body).json().catch(() => null)
+      : null;
+  if (
+    !validSignal(signal) ||
+    (signal.description &&
+      signal.description.type !== (role === "left" ? "offer" : "answer"))
+  )
+    throw new RoomError(400, "Invalid live connection message.");
+  await store.putLiveSignal(id, role, signal);
+  return json({ iceServers: signal.description ? undefined : iceServers(id) });
 }
 
 export async function getRoomEvents(request: Request, id: string) {

@@ -12,6 +12,19 @@ Active hosted rooms can use private Supabase Realtime notifications to refresh p
 
 The live AR props use the [MediaPipe Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker). The bundled [float16 model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) runs in the browser after a filter is selected. The selected props are drawn into the captured photo.
 
+## Live Duo
+
+Open the host and guest links, then choose **Join Live Duo** on both. Allow camera access and keep both pages in the foreground. Reach toward your partner’s cheek, head, palm, or shoulder in the preview. The host can choose **Take four live photos**. Both people can download the same 1008 × 2256 PNG after the four shutters.
+
+1. **Share a stage.** MediaPipe cuts out each participant on their own device. WebRTC carries the masked color image and a grayscale matte in a single video track. A separate data channel sends the latest landmarks. The room API brokers the connection.
+2. **Simulate contact.** WebGL 2 composites both cutouts over the room backdrop. Face, hand, and pose landmarks drive cheek and head deformation, a palm-contact ripple, and an approximate arm layer during hugs. Eye spacing adjusts relative scale.
+3. **Capture one shared print.** The host schedules four shutters and sends the rendered PNG over a reliable data channel. Each shot uses the video frames available to the host at the shutter. The live strip stays separate from the Split Duo photo submissions.
+4. **Validate on real devices.** Check motion and mask quality in low light and against clutter, compare latency on separate networks with and without TURN, and test Safari and Android. Compare recurrent matting with the current confidence masks on those devices before increasing the model or video budget. The current pipeline smooths confidence over time and refines the decoded matte at color edges. A single RGB camera cannot recover dependable limb depth in crossed poses.
+
+The stage uses the bundled MediaPipe [Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) and [Pose Landmarker Lite](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker), alongside the existing selfie and face models. Both browsers need WebRTC, canvas capture, and WebGL 2. Camera permissions require HTTPS outside localhost. Live Duo sends video only.
+
+For hosted rooms, apply the Live Duo signaling migration before deploying. Direct WebRTC can work without a relay. For networks that block direct connections, configure a TURN server that supports shared-secret credentials. Set `PHOTO_TURN_URLS` to its comma-separated TURN URLs and `PHOTO_TURN_SECRET` to its shared secret in the server environment. The API gives verified room participants temporary relay credentials. Test the relay separately by joining across two networks.
+
 ## Local development
 
 Install Node.js 24. From `frontend/`:

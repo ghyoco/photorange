@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { backdropName, backgroundStyle } from "@/lib/backgrounds";
 import { duoLayout, type RoomStatus } from "@/lib/layouts";
 import { downloadPhoto, duoCrop, type PhotoDraft } from "@/lib/photos";
@@ -33,6 +34,12 @@ import { useRoom } from "./use-room";
 
 const roomLink = () => window.location.href;
 const serverLink = () => null;
+const LiveBooth = dynamic(
+  () => import("./live-booth").then((module) => module.LiveBooth),
+  {
+    loading: () => <p role="status">Opening live stage…</p>,
+  },
+);
 
 function subscribeLink(read: () => void) {
   window.addEventListener("hashchange", read);
@@ -169,6 +176,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
   const [retry, setRetry] = useState(0);
   const [poseGuide, setPoseGuide] = useState(false);
   const [timed, setTimed] = useState(false);
+  const [live, setLive] = useState(false);
   const role = status?.role;
   const ready = Boolean(
     !problem?.terminal && status?.submitted.left && status.submitted.right,
@@ -210,7 +218,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
     selection !== null && remaining.includes(selection)
       ? selection
       : targets[0]?.row;
-  const showTimed = !mine && timed && targets.length > 0;
+  const showTimed = !live && !mine && timed && targets.length > 0;
 
   async function share() {
     if (!status || !token || sharing || activeRow !== undefined) return;
@@ -301,6 +309,30 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
               >
                 View print preview
               </button>
+              {live ? (
+                <LiveBooth
+                  id={id}
+                  token={token}
+                  role={status.role}
+                  background={sceneBackground ?? status.background}
+                  artwork={artwork}
+                  onLeave={() => setLive(false)}
+                />
+              ) : (
+                !showTimed && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={
+                      (sceneBackground ?? status.background) === "custom" &&
+                      !artwork
+                    }
+                    onClick={() => setLive(true)}
+                  >
+                    Join Live Duo
+                  </button>
+                )
+              )}
               {showTimed && (
                 <SequenceCapture
                   targets={targets}
@@ -326,7 +358,7 @@ function RoomSession({ id, link }: { id: string; link: string | null }) {
                   }}
                 />
               )}
-              {!mine && !showTimed && (
+              {!mine && !showTimed && !live && (
                 <div className="duo-editor">
                   {targets.length > 0 && (
                     <button

@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createClient } from "@supabase/supabase-js";
 import type { Background } from "@/lib/backgrounds";
 import type { RoomChange } from "@/lib/room-events";
+import type { LiveSignal } from "@/lib/live-signal";
 import { realtimeConfig } from "./realtime";
 import { duoReadyWindow, duoRoundWindow } from "@/lib/shoot";
 import {
@@ -31,6 +32,8 @@ export type Room = {
 };
 
 type Store = {
+  liveSignal(id: string, role: Role): Promise<unknown>;
+  putLiveSignal(id: string, role: Role, signal: LiveSignal): Promise<void>;
   create(room: Room): Promise<void>;
   room(id: string): Promise<Room | null>;
   notify?: (id: string, change: RoomChange) => Promise<void>;
@@ -68,6 +71,11 @@ function localDatabase() {
       PRIMARY KEY (room, side)
     );
     CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, hits INTEGER, reset_at INTEGER);
+    CREATE TABLE IF NOT EXISTS live_signals (
+      room TEXT REFERENCES rooms(id) ON DELETE CASCADE,
+      role TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (room, role)
+    );
   `);
   migrateLocalRooms(db);
   database = db;
@@ -106,6 +114,21 @@ function migrateLocalRooms(db: DatabaseSync) {
 function localStore(): Store {
   const db = localDatabase();
   return {
+    async liveSignal(id, role) {
+      const row = db
+        .prepare(
+          "SELECT payload FROM live_signals WHERE room = ? AND role = ? AND updated_at > ?",
+        )
+        .get(id, role, Date.now() - 120_000);
+      return typeof row?.payload === "string" ? JSON.parse(row.payload) : null;
+    },
+    async putLiveSignal(id, role, signal) {
+      db.prepare(
+        `INSERT INTO live_signals VALUES (?, ?, ?, ?)
+        ON CONFLICT(room, role) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+      `,
+      ).run(id, role, JSON.stringify(signal), Date.now());
+    },
     async create(room) {
       db.prepare(
         "INSERT INTO rooms (id, left_hash, right_hash, expires_at, shot_count, background, scene_background) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -214,6 +237,26 @@ function hostedStore(url: string, key: string): Store {
     : undefined;
   return {
     notify,
+    async liveSignal(id, role) {
+      const { data, error } = await client
+        .from("booth_live_signals")
+        .select("payload")
+        .eq("room", id)
+        .eq("role", role)
+        .gt("updated_at", new Date(Date.now() - 120_000).toISOString())
+        .maybeSingle();
+      if (error) throw error;
+      return data?.payload ?? null;
+    },
+    async putLiveSignal(id, role, signal) {
+      const { error } = await client.from("booth_live_signals").upsert({
+        room: id,
+        role,
+        payload: signal,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) throw error;
+    },
     async create(room) {
       const { error } = await client.from("booth_rooms").insert(room);
       if (error) throw error;
